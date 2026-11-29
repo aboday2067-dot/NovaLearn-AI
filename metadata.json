@@ -1,0 +1,6 @@
+{
+  "name": "NovaLearn AI",
+  "description": "Smart, personalized interactive AI learning platform powered by Nova across School, University, Professional, and Research worlds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

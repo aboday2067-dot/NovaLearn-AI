@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "252466539618",
+    "project_id": "deft-manifest-482221-b1",
+    "storage_bucket": "deft-manifest-482221-b1.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:252466539618:android:bf9553a5e24d925520753b",
+        "android_client_info": {
+          "package_name": "com.aistudio.novalearn.kqzmwx"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "252466539618-0g2ge74dq4ikfaa2cbn6kt0sgo3iapi4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.novalearn.kqzmwx",
+            "certificate_hash": "248ae8808da210ea6caa3221f145be62527f65e0"
+          }
+        },
+        {
+          "client_id": "252466539618-c5vm3udvp11f697qehqnnmrpa12tj17u.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAbltzc83cmvpIyzZPhgoNAHNnLLeKxM6E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "252466539618-c5vm3udvp11f697qehqnnmrpa12tj17u.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
