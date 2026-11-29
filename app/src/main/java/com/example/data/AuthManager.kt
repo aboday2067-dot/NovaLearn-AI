@@ -82,6 +82,40 @@ fun attemptAutoSignIn(
     }
 }
 
+suspend fun trySilentGoogleSignIn(
+    context: Context,
+    credentialManager: CredentialManager
+): Boolean {
+    if (Firebase.auth.currentUser != null) return true
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        return false
+    }
+    val googleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(true)
+        .setServerClientId(clientId)
+        .setAutoSelectEnabled(true)
+        .build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
+    return try {
+        val cred = credentialManager.getCredential(context, request).credential
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+            Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+            true
+        } else {
+            false
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,

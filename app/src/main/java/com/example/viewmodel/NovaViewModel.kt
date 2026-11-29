@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.PasswordCryptoHelper
 import com.example.core.PreferencesManager
 import com.example.data.NovaAiService
 import com.example.data.NovaFirestoreRepository
@@ -158,12 +159,25 @@ class NovaViewModel(
     init {
         viewModelScope.launch {
             val local = prefsManager.preferencesFlow.first()
+            val pendingReg = prefsManager.consumePendingRegistration()
+            val pendingReset = prefsManager.consumePendingPasswordReset()
+            if (pendingReg != null) {
+                _selectedWorld.value = pendingReg.educationLevel
+            }
             repository.ensureUserProfile(
                 defaultDisplayName = defaultDisplayName,
                 preferredLanguage = local.language,
                 themeMode = local.themeMode,
-                novaLiteMode = local.novaLiteMode
+                novaLiteMode = local.novaLiteMode,
+                registration = pendingReg
             )
+            if (pendingReset != null) {
+                repository.updatePasswordCredentials(
+                    accountEmail = pendingReset.email,
+                    passwordSalt = pendingReset.passwordSalt,
+                    passwordHash = pendingReset.passwordHash
+                )
+            }
 
             val isArabic = local.language == "ar"
             val initialContext = buildFollowUpContext(isArabic)
@@ -203,6 +217,18 @@ class NovaViewModel(
                     prefsManager.setLanguage(p.preferredLanguage)
                     prefsManager.setThemeMode(p.themeMode)
                     prefsManager.setNovaLiteMode(p.novaLiteMode)
+                    val emailForCache = p.accountEmail?.takeIf { it.isNotBlank() }
+                    val saltForCache = p.passwordSalt
+                    val hashForCache = p.passwordHash
+                    if (!emailForCache.isNullOrBlank() && !saltForCache.isNullOrBlank() && !hashForCache.isNullOrBlank()) {
+                        prefsManager.saveKnownAccountCredential(
+                            email = emailForCache,
+                            displayName = p.displayName.ifBlank { defaultDisplayName },
+                            educationLevel = NovaWorld.fromRaw(p.educationLevel),
+                            passwordSalt = saltForCache,
+                            passwordHash = hashForCache
+                        )
+                    }
                     if (!hasLocalAcademicOverride) {
                         _selectedWorld.value = NovaWorld.fromRaw(p.preferredWorld)
                         _selectedAcademicYear.value = p.selectedAcademicYear
@@ -980,6 +1006,79 @@ class NovaViewModel(
                 _feedbackMessage.tryEmit(
                     res.exceptionOrNull()?.localizedMessage
                         ?: if (isArabic) "تعذر حفظ الملف الشخصي" else "Failed to save profile"
+                )
+            }
+        }
+    }
+
+    fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+        fallbackEmail: String?,
+        isArabic: Boolean,
+        onSuccessClearFields: () -> Unit
+    ) {
+        val currentProfile = (profileState.value as? UiState.Success)?.data
+        val hasExistingPassword = !currentProfile?.passwordHash.isNullOrBlank() &&
+            !currentProfile?.passwordSalt.isNullOrBlank()
+
+        if (hasExistingPassword) {
+            val verified = PasswordCryptoHelper.verifyPassword(
+                rawPassword = currentPassword,
+                saltHex = currentProfile?.passwordSalt,
+                expectedHashHex = currentProfile?.passwordHash
+            )
+            if (!verified) {
+                _feedbackMessage.tryEmit(
+                    if (isArabic) "كلمة المرور الحالية غير صحيحة." else "Current password is incorrect."
+                )
+                return
+            }
+        }
+
+        if (newPassword.length < 6) {
+            _feedbackMessage.tryEmit(
+                if (isArabic) "كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف." else "New password must be at least 6 characters."
+            )
+            return
+        }
+        if (newPassword != confirmPassword) {
+            _feedbackMessage.tryEmit(
+                if (isArabic) "كلمتا المرور غير متطابقتين." else "Passwords do not match."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            val (newSalt, newHash) = PasswordCryptoHelper.hashPassword(newPassword)
+            val resolvedEmail = currentProfile?.accountEmail?.takeIf { it.isNotBlank() }
+                ?: fallbackEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            val res = repository.updatePasswordCredentials(
+                accountEmail = resolvedEmail,
+                passwordSalt = newSalt,
+                passwordHash = newHash
+            )
+            if (res.isSuccess && !resolvedEmail.isNullOrBlank()) {
+                prefsManager.updateKnownAccountPassword(
+                    email = resolvedEmail,
+                    passwordSalt = newSalt,
+                    passwordHash = newHash,
+                    displayNameFallback = currentProfile?.displayName ?: defaultDisplayName,
+                    worldFallback = NovaWorld.fromRaw(currentProfile?.educationLevel)
+                )
+            }
+            _isSavingProfile.value = false
+            if (res.isSuccess) {
+                onSuccessClearFields()
+                _feedbackMessage.tryEmit(
+                    if (isArabic) "تم تحديث كلمة المرور وحفظها بأمان" else "Password updated securely!"
+                )
+            } else {
+                _feedbackMessage.tryEmit(
+                    res.exceptionOrNull()?.localizedMessage
+                        ?: if (isArabic) "تعذر تحديث كلمة المرور" else "Failed to update password"
                 )
             }
         }

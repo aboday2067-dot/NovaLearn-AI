@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.core.OperationType
+import com.example.core.PendingRegistrationData
 import com.example.core.handleFirestoreError
 import com.example.model.AppAnnouncement
 import com.example.model.CommunityPost
@@ -179,7 +180,8 @@ class NovaFirestoreRepository(
         defaultDisplayName: String,
         preferredLanguage: String,
         themeMode: String,
-        novaLiteMode: Boolean
+        novaLiteMode: Boolean,
+        registration: PendingRegistrationData? = null
     ): Result<Unit> {
         var docPath = "users/unknown"
         return try {
@@ -187,35 +189,70 @@ class NovaFirestoreRepository(
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             val snap = docRef.get().await()
+            val chosenName = registration?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: defaultDisplayName.trim().ifBlank { "Nova Learner" }
+            val cleanName = chosenName.take(80)
+            val chosenWorld = registration?.educationLevel ?: NovaWorld.SCHOOL
+            val resolvedEmail = registration?.email?.trim()?.lowercase()?.take(160)
+                ?: auth.currentUser?.email?.trim()?.lowercase()?.take(160)
+
             if (!snap.exists()) {
-                val cleanName = defaultDisplayName.trim().ifBlank { "Nova Learner" }.take(80)
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to cleanName,
-                    "educationLevel" to NovaWorld.UNIVERSITY.name,
-                    "preferredWorld" to NovaWorld.SCHOOL.name,
+                    "educationLevel" to chosenWorld.name,
+                    "preferredWorld" to chosenWorld.name,
                     "preferredLanguage" to if (preferredLanguage == "ar") "ar" else "en",
                     "themeMode" to if (themeMode in listOf("light", "dark")) themeMode else "system",
                     "novaLiteMode" to novaLiteMode,
+                    "accountEmail" to resolvedEmail,
+                    "passwordSalt" to registration?.passwordSalt?.take(64),
+                    "passwordHash" to registration?.passwordHash?.take(128),
                     "xpPoints" to 25L,
                     "streakDays" to 1L,
-                    "interests" to listOf("STEM", "AI Literacy"),
-                    "learningGoals" to listOf("Build conceptual mastery"),
-                    "preferredSubjects" to listOf("Physics", "Computer Science"),
+                    "interests" to emptyList<String>(),
+                    "learningGoals" to emptyList<String>(),
+                    "preferredSubjects" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }
                 docRef.set(payload).await()
                 syncDirectorySnapshot(
                     uid = uid,
                     displayName = cleanName,
                     avatarBase64 = null,
-                    preferredWorld = NovaWorld.SCHOOL.name,
+                    preferredWorld = chosenWorld.name,
                     xpPoints = 25L
                 )
             } else {
                 val existing = snap.toObject(UserProfile::class.java)
-                if (existing != null) {
+                if (registration != null) {
+                    val regUpdates = mutableMapOf<String, Any?>(
+                        "displayName" to cleanName,
+                        "educationLevel" to chosenWorld.name,
+                        "preferredWorld" to chosenWorld.name,
+                        "accountEmail" to resolvedEmail,
+                        "passwordSalt" to registration.passwordSalt.take(64),
+                        "passwordHash" to registration.passwordHash.take(128),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    docRef.update(regUpdates).await()
+                    syncDirectorySnapshot(
+                        uid = uid,
+                        displayName = cleanName,
+                        avatarBase64 = existing?.avatarBase64,
+                        preferredWorld = chosenWorld.name,
+                        xpPoints = existing?.xpPoints?.coerceAtLeast(0L) ?: 25L
+                    )
+                } else if (existing != null) {
+                    if (existing.accountEmail.isNullOrBlank() && !resolvedEmail.isNullOrBlank()) {
+                        docRef.update(
+                            mapOf(
+                                "accountEmail" to resolvedEmail,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                     syncDirectorySnapshot(
                         uid = uid,
                         displayName = existing.displayName.ifBlank { defaultDisplayName }.take(80),
@@ -230,6 +267,35 @@ class NovaFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePasswordCredentials(
+        accountEmail: String?,
+        passwordSalt: String,
+        passwordHash: String
+    ): Result<Unit> {
+        var docPath = "users/unknown"
+        return try {
+            val uid = requireUserId()
+            require(passwordSalt.isNotBlank() && passwordHash.isNotBlank()) { "Invalid password digest." }
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val updates = mutableMapOf<String, Any>(
+                "passwordSalt" to passwordSalt.take(64),
+                "passwordHash" to passwordHash.take(128),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!accountEmail.isNullOrBlank()) {
+                updates["accountEmail"] = accountEmail.trim().lowercase().take(160)
+            }
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

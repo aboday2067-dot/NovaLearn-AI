@@ -388,3 +388,43 @@ test("Curricula: Admin-only creation/update/delete, public learner read & user a
   );
 });
 
+test("UserProfile credentials: owner can store/update accountEmail and password hash while peers are denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      educationLevel: "SCHOOL",
+      preferredWorld: "SCHOOL",
+      preferredLanguage: "ar",
+      themeMode: "system",
+      novaLiteMode: false,
+      accountEmail: "alice@example.com",
+      passwordSalt: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      passwordHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      xpPoints: 25,
+      streakDays: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      passwordSalt: "ffeeddccbbaa99887766554433221100",
+      passwordHash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      passwordHash: "hackedhash",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+

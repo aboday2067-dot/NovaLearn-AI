@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -148,15 +149,13 @@ fun UserAvatarView(
 fun GlobalNovaHeader(
     strings: AppStrings,
     activeWorld: NovaWorld,
-    activeTopic: String,
     novaLiteEnabled: Boolean,
     autoVoiceEnabled: Boolean,
     isSpeaking: Boolean,
+    onOpenDrawer: () -> Unit,
     onToggleAutoVoiceOrStop: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleNovaLite: () -> Unit,
-    onOpenExplainItBack: () -> Unit,
-    onOpenConfusionButton: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -164,185 +163,135 @@ fun GlobalNovaHeader(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_drawer_button")
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_nova_avatar),
-                        contentDescription = "Nova Companion",
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = strings.openMenuDesc,
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
-                    Column {
-                        Text(
-                            text = strings.appName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${activeWorld.localizedTitle(strings.isArabic)} • $activeTopic",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    IconButton(
-                        onClick = onToggleAutoVoiceOrStop,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("global_voice_toggle")
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isSpeaking -> Icons.Rounded.StopCircle
-                                autoVoiceEnabled -> Icons.Rounded.RecordVoiceOver
-                                else -> Icons.Rounded.VolumeUp
-                            },
-                            contentDescription = if (isSpeaking) strings.stopVoice else strings.novaAutoVoiceLabel,
-                            tint = when {
-                                isSpeaking -> MaterialTheme.colorScheme.error
-                                autoVoiceEnabled -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-
-                    Surface(
-                        onClick = onToggleNovaLite,
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (novaLiteEnabled) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .testTag("global_nova_lite_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = strings.novaLiteLabel,
-                                modifier = Modifier.size(15.dp),
-                                tint = if (novaLiteEnabled) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (novaLiteEnabled) "Lite" else "Full",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onToggleLanguage,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("global_language_toggle")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Language,
-                                contentDescription = strings.languageLabel,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = if (strings.isArabic) "EN" else "AR",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                Image(
+                    painter = painterResource(id = R.drawable.img_nova_avatar),
+                    contentDescription = "Nova Companion",
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+                Column {
+                    Text(
+                        text = strings.appName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeWorld.localizedTitle(strings.isArabic),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            // Global Explain It Back + Nova Confusion Button bar across ALL screens
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                FilledTonalButton(
-                    onClick = onOpenExplainItBack,
+                IconButton(
+                    onClick = onToggleAutoVoiceOrStop,
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .testTag("global_explain_it_back_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
+                        .minimumInteractiveComponentSize()
+                        .testTag("global_voice_toggle")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Psychology,
-                        contentDescription = strings.explainItBack,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = strings.explainItBack,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        imageVector = when {
+                            isSpeaking -> Icons.Rounded.StopCircle
+                            autoVoiceEnabled -> Icons.Rounded.RecordVoiceOver
+                            else -> Icons.Rounded.VolumeUp
+                        },
+                        contentDescription = if (isSpeaking) strings.stopVoice else strings.novaAutoVoiceLabel,
+                        tint = when {
+                            isSpeaking -> MaterialTheme.colorScheme.error
+                            autoVoiceEnabled -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                     )
                 }
 
-                FilledTonalButton(
-                    onClick = onOpenConfusionButton,
+                Surface(
+                    onClick = onToggleNovaLite,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (novaLiteEnabled) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .testTag("global_confusion_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+                        .heightIn(min = 36.dp)
+                        .testTag("global_nova_lite_toggle")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.HelpOutline,
-                        contentDescription = strings.confusionButton,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = strings.confusionButton,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = strings.novaLiteLabel,
+                            modifier = Modifier.size(15.dp),
+                            tint = if (novaLiteEnabled) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (novaLiteEnabled) "Lite" else "Full",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onToggleLanguage,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("global_language_toggle")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = strings.languageLabel,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (strings.isArabic) "EN" else "AR",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

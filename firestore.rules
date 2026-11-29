@@ -63,6 +63,9 @@ service cloud.firestore {
              (!('selectedAcademicYear' in data) || data.selectedAcademicYear == null || (data.selectedAcademicYear is string && data.selectedAcademicYear.size() <= 60)) &&
              (!('selectedGradeOrLevel' in data) || data.selectedGradeOrLevel == null || (data.selectedGradeOrLevel is string && data.selectedGradeOrLevel.size() <= 100)) &&
              (!('selectedSubject' in data) || data.selectedSubject == null || (data.selectedSubject is string && data.selectedSubject.size() <= 100)) &&
+             (!('accountEmail' in data) || data.accountEmail == null || (data.accountEmail is string && data.accountEmail.size() <= 160)) &&
+             (!('passwordHash' in data) || data.passwordHash == null || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+             (!('passwordSalt' in data) || data.passwordSalt == null || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
              data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 10000000 &&
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000;
     }
@@ -216,6 +219,7 @@ service cloud.firestore {
                          'interests', 'learningGoals', 'preferredSubjects',
                          'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
                          'selectedAcademicYear', 'selectedGradeOrLevel', 'selectedSubject',
+                         'accountEmail', 'passwordHash', 'passwordSalt',
                          'xpPoints', 'streakDays', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -234,6 +238,7 @@ service cloud.firestore {
                             'interests', 'learningGoals', 'preferredSubjects',
                             'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
                             'selectedAcademicYear', 'selectedGradeOrLevel', 'selectedSubject',
+                            'accountEmail', 'passwordHash', 'passwordSalt',
                             'xpPoints', 'streakDays', 'updatedAt'
                           ])) ||
                          (isAdmin() &&

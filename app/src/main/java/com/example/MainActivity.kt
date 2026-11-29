@@ -5,17 +5,27 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Person
@@ -26,10 +36,28 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Balance
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalLibrary
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -37,6 +65,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +82,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -72,6 +103,7 @@ import com.example.core.NovaVoiceAssistant
 import com.example.core.PreferencesManager
 import com.example.core.advancedStringsFor
 import com.example.core.configureAppCheck
+import com.example.core.localizedTitle
 import com.example.core.stringsFor
 import com.example.data.NovaAdvancedAiService
 import com.example.data.NovaAiService
@@ -91,10 +123,12 @@ import com.example.ui.components.ConfusionHelpSheet
 import com.example.ui.components.ExplainItBackSheet
 import com.example.ui.components.GlobalNovaHeader
 import com.example.ui.components.NovaWelcomeDialog
+import com.example.ui.components.UserAvatarView
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.DiscoverHomeScreen
+import com.example.ui.screens.LessonCatalogScreen
 import com.example.ui.screens.LessonDetailScreen
 import com.example.ui.screens.LiveCallScreen
 import com.example.ui.screens.LiveChallengeArenaScreen
@@ -116,6 +150,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 private const val ROUTE_LEARN = "learn"
+private const val ROUTE_CATALOG = "catalog"
 private const val ROUTE_LESSON_DETAIL = "lesson_detail/{lessonId}"
 private const val ROUTE_VISUAL_LENS = "visual_lens"
 private const val ROUTE_TEACH_NOVA = "teach_nova"
@@ -406,210 +441,433 @@ private fun AuthenticatedNovaShell(
         TopLevelTab.PROFILE -> strings.navProfile
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-        val isImmersiveSubRoute = currentRoute?.startsWith("live_call") == true ||
-            currentRoute?.startsWith("chat_room") == true
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                if (!isImmersiveSubRoute) {
-                    GlobalNovaHeader(
-                        strings = strings,
-                        activeWorld = selectedWorld,
-                        activeTopic = activeTopic,
-                        novaLiteEnabled = localPrefs.novaLiteMode,
-                        autoVoiceEnabled = localPrefs.novaAutoVoice,
-                        isSpeaking = isSpeaking,
-                        onToggleAutoVoiceOrStop = {
-                            if (isSpeaking) {
-                                voiceAssistant.stop()
-                            } else {
-                                viewModel.toggleAutoVoice(!localPrefs.novaAutoVoice)
+    val closeDrawerAndRun: (() -> Unit) -> Unit = { action ->
+        drawerScope.launch {
+            drawerState.close()
+            action()
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        drawerScope.launch { drawerState.close() }
+    }
+
+    val isImmersiveSubRoute = currentRoute?.startsWith("live_call") == true ||
+        currentRoute?.startsWith("chat_room") == true
+    val currentProfile = (profileState as? UiState.Success)?.data
+    val drawerDisplayName = currentProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !isImmersiveSubRoute,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 316.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    // Drawer User & Stage Banner
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            UserAvatarView(
+                                displayName = drawerDisplayName,
+                                avatarBase64 = currentProfile?.avatarBase64,
+                                size = 46.dp
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = drawerDisplayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${selectedWorld.localizedTitle(strings.isArabic)} • ${currentProfile?.xpPoints ?: 0} ${strings.xpLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    DrawerSectionHeader(strings.drawerWorkspaceSection)
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_LEARN,
+                        onClick = { closeDrawerAndRun { navigateToTopLevel(ROUTE_LEARN) } },
+                        icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                        label = { Text(strings.drawerMyStageHome) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_home_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_CATALOG,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_CATALOG) } },
+                        icon = { Icon(Icons.Rounded.LocalLibrary, contentDescription = null) },
+                        label = { Text(strings.drawerFullLibrary) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_catalog_item")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    DrawerSectionHeader(strings.drawerMentorSection)
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_NOVA,
+                        onClick = { closeDrawerAndRun { navigateToTopLevel(ROUTE_NOVA) } },
+                        icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                        label = { Text(strings.navNova) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_nova_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            closeDrawerAndRun {
+                                viewModel.resetExplainState()
+                                showExplainSheet = true
                             }
                         },
-                        onToggleLanguage = { viewModel.toggleLanguage(localPrefs.language) },
-                        onToggleNovaLite = { viewModel.toggleNovaLite(!localPrefs.novaLiteMode) },
-                        onOpenExplainItBack = {
-                            viewModel.resetExplainState()
-                            showExplainSheet = true
-                        },
-                        onOpenConfusionButton = {
-                            viewModel.resetConfusionState()
-                            showConfusionSheet = true
-                        }
+                        icon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        label = { Text(strings.explainItBack) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_explain_item")
                     )
-                }
-            },
-            bottomBar = {
-                if (!useRail && !isImmersiveSubRoute) {
-                    NavigationBar {
-                        TopLevelTab.entries.forEach { tab ->
-                            val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
-                                currentRoute in listOf(ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
-                            val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
-                            val selected = currentRoute == tab.route ||
-                                (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
-                                (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
-                                (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTopLevel(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tabLabel(tab)
-                                    )
-                                },
-                                label = { Text(tabLabel(tab), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                            )
-                        }
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            closeDrawerAndRun {
+                                viewModel.resetConfusionState()
+                                showConfusionSheet = true
+                            }
+                        },
+                        icon = { Icon(Icons.Rounded.HelpOutline, contentDescription = null) },
+                        label = { Text(strings.confusionButton) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_confusion_item")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    DrawerSectionHeader(strings.drawerLabsSection)
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_LAB,
+                        onClick = { closeDrawerAndRun { navigateToTopLevel(ROUTE_LAB) } },
+                        icon = { Icon(Icons.Rounded.Science, contentDescription = null) },
+                        label = { Text(strings.navLab) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_lab_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_VISUAL_LENS,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_VISUAL_LENS) } },
+                        icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                        label = { Text(advStrings.lensShortTitle) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_lens_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_TEACH_NOVA,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_TEACH_NOVA) } },
+                        icon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        label = { Text(advStrings.teachShortTitle) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_teach_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_SPACED_RADAR,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_SPACED_RADAR) } },
+                        icon = { Icon(Icons.Rounded.Radar, contentDescription = null) },
+                        label = { Text(advStrings.radarShortTitle) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_radar_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_DEBATE_ARENA,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_DEBATE_ARENA) } },
+                        icon = { Icon(Icons.Rounded.Balance, contentDescription = null) },
+                        label = { Text(advStrings.debateShortTitle) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_debate_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            closeDrawerAndRun {
+                                val worldTopic = NovaCatalog.lessons.firstOrNull { it.world == selectedWorld }?.let {
+                                    if (strings.isArabic) it.titleAr else it.titleEn
+                                } ?: selectedWorld.localizedTitle(strings.isArabic)
+                                challengeScopeContext = null
+                                challengeTarget = selectedWorld to worldTopic
+                                viewModel.startAdaptiveChallenge(selectedWorld, worldTopic, strings.isArabic)
+                            }
+                        },
+                        icon = { Icon(Icons.Rounded.Quiz, contentDescription = null) },
+                        label = { Text(strings.adaptiveChallengeBtn) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_challenge_item")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    DrawerSectionHeader(strings.drawerCommunitySection)
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_COMMUNITY,
+                        onClick = { closeDrawerAndRun { navigateToTopLevel(ROUTE_COMMUNITY) } },
+                        icon = { Icon(Icons.Rounded.Forum, contentDescription = null) },
+                        label = { Text(strings.navCommunity) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_community_item")
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    DrawerSectionHeader(strings.drawerAccountSection)
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_PROFILE,
+                        onClick = { closeDrawerAndRun { navigateToTopLevel(ROUTE_PROFILE) } },
+                        icon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        label = { Text(strings.navProfile) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_profile_item")
+                    )
+                    if (isAdmin) {
+                        NavigationDrawerItem(
+                            selected = currentRoute == ROUTE_ADMIN_DASHBOARD,
+                            onClick = { closeDrawerAndRun { navController.navigate(ROUTE_ADMIN_DASHBOARD) } },
+                            icon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) },
+                            label = { Text(strings.drawerAdminConsole) },
+                            modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_admin_item")
+                        )
                     }
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = { closeDrawerAndRun(onSignOut) },
+                        icon = { Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                        label = { Text(strings.signOut, color = MaterialTheme.colorScheme.error) },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_signout_item")
+                    )
+                    Spacer(Modifier.height(12.dp))
                 }
             }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useRail && !isImmersiveSubRoute) {
-                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
-                        TopLevelTab.entries.forEach { tab ->
-                            val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
-                                currentRoute in listOf(ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
-                            val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
-                            val selected = currentRoute == tab.route ||
-                                (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
-                                (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
-                                (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateToTopLevel(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tabLabel(tab)
-                                    )
-                                },
-                                label = { Text(tabLabel(tab)) },
-                                modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
-                            )
+        }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    if (!isImmersiveSubRoute) {
+                        GlobalNovaHeader(
+                            strings = strings,
+                            activeWorld = selectedWorld,
+                            novaLiteEnabled = localPrefs.novaLiteMode,
+                            autoVoiceEnabled = localPrefs.novaAutoVoice,
+                            isSpeaking = isSpeaking,
+                            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                            onToggleAutoVoiceOrStop = {
+                                if (isSpeaking) {
+                                    voiceAssistant.stop()
+                                } else {
+                                    viewModel.toggleAutoVoice(!localPrefs.novaAutoVoice)
+                                }
+                            },
+                            onToggleLanguage = { viewModel.toggleLanguage(localPrefs.language) },
+                            onToggleNovaLite = { viewModel.toggleNovaLite(!localPrefs.novaLiteMode) }
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (!useRail && !isImmersiveSubRoute) {
+                        NavigationBar {
+                            TopLevelTab.entries.forEach { tab ->
+                                val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
+                                    currentRoute in listOf(ROUTE_CATALOG, ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
+                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
+                                val selected = currentRoute == tab.route ||
+                                    (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
+                                    (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
+                                    (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTopLevel(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tabLabel(tab)
+                                        )
+                                    },
+                                    label = { Text(tabLabel(tab), maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
-
-                Box(
+            ) { innerPadding ->
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.TopCenter
+                        .fillMaxSize()
+                        .padding(innerPadding)
                 ) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = ROUTE_LEARN,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 840.dp)
-                    ) {
-                        composable(ROUTE_LEARN) {
-                            DiscoverHomeScreen(
-                                strings = strings,
-                                profileState = profileState,
-                                progressState = progressState,
-                                selectedWorld = selectedWorld,
-                                novaLiteEnabled = localPrefs.novaLiteMode,
-                                mentorCheckIn = mentorCheckIn,
-                                isRefreshingCheckIn = isRefreshingCheckIn,
-                                isSpeaking = isSpeaking,
-                                curriculaState = curriculaState,
-                                recordsState = recordsState,
-                                selectedAcademicYear = selectedAcademicYear,
-                                selectedGradeOrLevel = selectedGradeOrLevel,
-                                selectedSubject = selectedSubject,
-                                examPrepState = examPrepState,
-                                announcement = announcementState,
-                                onSpeakCheckIn = { checkIn ->
-                                    if (isSpeaking) {
-                                        voiceAssistant.stop()
-                                    } else {
-                                        voiceAssistant.speak(
-                                            "${checkIn.greetingMessage} ${checkIn.lessonFollowUpTip} ${checkIn.friendlyPrompt}",
-                                            strings.isArabic,
-                                            "followup_checkin"
+                    if (useRail && !isImmersiveSubRoute) {
+                        NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                            TopLevelTab.entries.forEach { tab ->
+                                val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
+                                    currentRoute in listOf(ROUTE_CATALOG, ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
+                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
+                                val selected = currentRoute == tab.route ||
+                                    (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
+                                    (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
+                                    (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateToTopLevel(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tabLabel(tab)
                                         )
-                                    }
-                                },
-                                onRefreshCheckIn = { viewModel.refreshMentorCheckIn(strings.isArabic) },
-                                onChatWithNovaFollowUp = { starterPrompt ->
-                                    viewModel.selectRole(NovaRole.PARTNER)
-                                    navigateToTopLevel(ROUTE_NOVA)
-                                    if (!starterPrompt.isNullOrBlank()) {
-                                        viewModel.sendNovaMessage(
-                                            prompt = starterPrompt,
-                                            isArabic = strings.isArabic,
-                                            novaLite = localPrefs.novaLiteMode
-                                        )
-                                    }
-                                },
-                                onSelectWorld = { viewModel.selectWorld(it) },
-                                onSelectAcademicScope = { yr, gr, sub ->
-                                    viewModel.selectAcademicScope(yr, gr, sub, strings.isArabic)
-                                },
-                                onStudyCurriculumUnitWithNova = { mod ->
-                                    viewModel.selectCurriculumUnitForStudy(mod, strings.isArabic)
-                                    navigateToTopLevel(ROUTE_NOVA)
-                                },
-                                onStartCurriculumQuiz = { world, topic, scopeTxt ->
-                                    challengeScopeContext = scopeTxt
-                                    challengeTarget = world to topic
-                                    viewModel.startAdaptiveChallenge(world, topic, strings.isArabic, scopeTxt)
-                                },
-                                onSpeakText = { uttId, text ->
-                                    if (isSpeaking && speakingId == uttId) {
-                                        voiceAssistant.stop()
-                                    } else {
-                                        voiceAssistant.speak(text, strings.isArabic, uttId)
-                                    }
-                                },
-                                onGenerateExamPrep = { yr, gr, sub, book, syl ->
-                                    viewModel.generateCurriculumExamPrep(
-                                        world = selectedWorld,
-                                        academicYear = yr,
-                                        gradeOrLevel = gr,
-                                        subjectName = sub,
-                                        textbookTitle = book,
-                                        syllabusContent = syl,
-                                        isArabic = strings.isArabic
-                                    )
-                                },
-                                onDismissExamPrep = { viewModel.resetExamPrepState() },
-                                onOpenLesson = { lesson: LessonCatalogItem ->
-                                    viewModel.setActiveContext(
-                                        world = lesson.world,
-                                        topic = if (strings.isArabic) lesson.titleAr else lesson.titleEn,
-                                        labType = lesson.recommendedLab
-                                    )
-                                    navController.navigate("lesson_detail/${lesson.id}")
-                                },
-                                onToggleBookmark = { lesson, existing ->
-                                    viewModel.toggleLessonBookmark(lesson, existing, strings.isArabic)
-                                },
-                                onStartChallenge = { world, topic ->
-                                    challengeScopeContext = null
-                                    challengeTarget = world to topic
-                                    viewModel.startAdaptiveChallenge(world, topic, strings.isArabic)
-                                },
-                                onOpenProfile = { navigateToTopLevel(ROUTE_PROFILE) },
-                                onOpenVisualLens = { navController.navigate(ROUTE_VISUAL_LENS) },
-                                onOpenTeachNova = { navController.navigate(ROUTE_TEACH_NOVA) },
-                                onOpenSpacedRadar = { navController.navigate(ROUTE_SPACED_RADAR) },
-                                onOpenDebateArena = { navController.navigate(ROUTE_DEBATE_ARENA) }
-                            )
+                                    },
+                                    label = { Text(tabLabel(tab)) },
+                                    modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
+                                )
+                            }
                         }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = ROUTE_LEARN,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 840.dp)
+                        ) {
+                            composable(ROUTE_LEARN) {
+                                DiscoverHomeScreen(
+                                    strings = strings,
+                                    profileState = profileState,
+                                    progressState = progressState,
+                                    recordsState = recordsState,
+                                    notesState = notesState,
+                                    curriculaState = curriculaState,
+                                    selectedWorld = selectedWorld,
+                                    selectedAcademicYear = selectedAcademicYear,
+                                    selectedGradeOrLevel = selectedGradeOrLevel,
+                                    selectedSubject = selectedSubject,
+                                    examPrepState = examPrepState,
+                                    mentorCheckIn = mentorCheckIn,
+                                    isRefreshingCheckIn = isRefreshingCheckIn,
+                                    isSpeaking = isSpeaking,
+                                    announcement = announcementState,
+                                    onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                                    onOpenProfile = { navigateToTopLevel(ROUTE_PROFILE) },
+                                    onOpenLesson = { lesson: LessonCatalogItem ->
+                                        viewModel.setActiveContext(
+                                            world = lesson.world,
+                                            topic = if (strings.isArabic) lesson.titleAr else lesson.titleEn,
+                                            labType = lesson.recommendedLab
+                                        )
+                                        navController.navigate("lesson_detail/${lesson.id}")
+                                    },
+                                    onChatWithNovaFollowUp = { starterPrompt ->
+                                        viewModel.selectRole(NovaRole.PARTNER)
+                                        navigateToTopLevel(ROUTE_NOVA)
+                                        if (!starterPrompt.isNullOrBlank()) {
+                                            viewModel.sendNovaMessage(
+                                                prompt = starterPrompt,
+                                                isArabic = strings.isArabic,
+                                                novaLite = localPrefs.novaLiteMode
+                                            )
+                                        }
+                                    },
+                                    onSpeakCheckIn = { checkIn ->
+                                        if (isSpeaking) {
+                                            voiceAssistant.stop()
+                                        } else {
+                                            voiceAssistant.speak(
+                                                "${checkIn.greetingMessage} ${checkIn.lessonFollowUpTip} ${checkIn.friendlyPrompt}",
+                                                strings.isArabic,
+                                                "followup_checkin"
+                                            )
+                                        }
+                                    },
+                                    onRefreshCheckIn = { viewModel.refreshMentorCheckIn(strings.isArabic) },
+                                    onDeleteNote = { noteId -> viewModel.deleteNovaNote(noteId) },
+                                    onSelectAcademicScope = { yr, gr, sub ->
+                                        viewModel.selectAcademicScope(yr, gr, sub, strings.isArabic)
+                                    },
+                                    onStudyCurriculumUnitWithNova = { mod ->
+                                        viewModel.selectCurriculumUnitForStudy(mod, strings.isArabic)
+                                        navigateToTopLevel(ROUTE_NOVA)
+                                    },
+                                    onStartCurriculumQuiz = { world, topic, scopeTxt ->
+                                        challengeScopeContext = scopeTxt
+                                        challengeTarget = world to topic
+                                        viewModel.startAdaptiveChallenge(world, topic, strings.isArabic, scopeTxt)
+                                    },
+                                    onSpeakText = { uttId, text ->
+                                        if (isSpeaking && speakingId == uttId) {
+                                            voiceAssistant.stop()
+                                        } else {
+                                            voiceAssistant.speak(text, strings.isArabic, uttId)
+                                        }
+                                    },
+                                    onGenerateExamPrep = { yr, gr, sub, book, syl ->
+                                        viewModel.generateCurriculumExamPrep(
+                                            world = selectedWorld,
+                                            academicYear = yr,
+                                            gradeOrLevel = gr,
+                                            subjectName = sub,
+                                            textbookTitle = book,
+                                            syllabusContent = syl,
+                                            isArabic = strings.isArabic
+                                        )
+                                    },
+                                    onDismissExamPrep = { viewModel.resetExamPrepState() }
+                                )
+                            }
+
+                            composable(ROUTE_CATALOG) {
+                                LessonCatalogScreen(
+                                    strings = strings,
+                                    progressState = progressState,
+                                    selectedWorld = selectedWorld,
+                                    onSelectWorld = { viewModel.selectWorld(it) },
+                                    onOpenLesson = { lesson: LessonCatalogItem ->
+                                        viewModel.setActiveContext(
+                                            world = lesson.world,
+                                            topic = if (strings.isArabic) lesson.titleAr else lesson.titleEn,
+                                            labType = lesson.recommendedLab
+                                        )
+                                        navController.navigate("lesson_detail/${lesson.id}")
+                                    },
+                                    onToggleBookmark = { lesson, existing ->
+                                        viewModel.toggleLessonBookmark(lesson, existing, strings.isArabic)
+                                    },
+                                    onStartChallenge = { world, topic ->
+                                        challengeScopeContext = null
+                                        challengeTarget = world to topic
+                                        viewModel.startAdaptiveChallenge(world, topic, strings.isArabic)
+                                    },
+                                    onOpenVisualLens = { navController.navigate(ROUTE_VISUAL_LENS) },
+                                    onOpenTeachNova = { navController.navigate(ROUTE_TEACH_NOVA) },
+                                    onOpenSpacedRadar = { navController.navigate(ROUTE_SPACED_RADAR) },
+                                    onOpenDebateArena = { navController.navigate(ROUTE_DEBATE_ARENA) },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
 
                         composable(ROUTE_VISUAL_LENS) {
                             NovaVisualLensScreen(
@@ -1162,6 +1420,16 @@ private fun AuthenticatedNovaShell(
                                         isArabic = strings.isArabic
                                     )
                                 },
+                                onChangePassword = { curr, next, conf, onClear ->
+                                    viewModel.changePassword(
+                                        currentPassword = curr,
+                                        newPassword = next,
+                                        confirmPassword = conf,
+                                        fallbackEmail = Firebase.auth.currentUser?.email,
+                                        isArabic = strings.isArabic,
+                                        onSuccessClearFields = onClear
+                                    )
+                                },
                                 onSignOut = onSignOut
                             )
                         }
@@ -1207,6 +1475,7 @@ private fun AuthenticatedNovaShell(
                 }
             }
         }
+    }
     }
 
     if (showExplainSheet) {
@@ -1308,3 +1577,15 @@ private fun AuthenticatedNovaShell(
         )
     }
 }
+
+@Composable
+private fun DrawerSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+    )
+}
+
