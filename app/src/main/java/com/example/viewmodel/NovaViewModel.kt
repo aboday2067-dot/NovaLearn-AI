@@ -1,0 +1,524 @@
+package com.example.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.PreferencesManager
+import com.example.data.NovaAiService
+import com.example.data.NovaFirestoreRepository
+import com.example.model.ChallengeQuestion
+import com.example.model.CommunityPost
+import com.example.model.ConfusionHelp
+import com.example.model.ExplainEvaluation
+import com.example.model.LabType
+import com.example.model.LessonCatalogItem
+import com.example.model.LessonProgress
+import com.example.model.NovaCatalog
+import com.example.model.NovaChatMessage
+import com.example.model.NovaNote
+import com.example.model.NovaRole
+import com.example.model.NovaWorld
+import com.example.model.PracticeRecord
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+private const val TAG = "NovaViewModel"
+private const val STOP_TIMEOUT_MS = 5000L
+
+class NovaViewModel(
+    private val repository: NovaFirestoreRepository,
+    private val aiService: NovaAiService,
+    private val prefsManager: PreferencesManager,
+    private val currentUserId: String,
+    private val defaultDisplayName: String
+) : ViewModel() {
+
+    private fun <T> Flow<T>.toUiStateFlow(): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val rootError = firestoreError ?: error
+                Log.w(TAG, "Stream error", rootError)
+                emit(UiState.Error(rootError.message ?: "Unable to sync data"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Loading
+            )
+
+    val profileState: StateFlow<UiState<UserProfile?>> =
+        repository.observeUserProfile(currentUserId).toUiStateFlow()
+
+    val lessonProgressState: StateFlow<UiState<List<LessonProgress>>> =
+        repository.observeLessonProgress(currentUserId).toUiStateFlow()
+
+    val practiceRecordsState: StateFlow<UiState<List<PracticeRecord>>> =
+        repository.observePracticeRecords(currentUserId).toUiStateFlow()
+
+    val novaNotesState: StateFlow<UiState<List<NovaNote>>> =
+        repository.observeNovaNotes(currentUserId).toUiStateFlow()
+
+    val communityPostsState: StateFlow<UiState<List<CommunityPost>>> =
+        repository.observeCommunityPosts(currentUserId).toUiStateFlow()
+
+    private val _selectedWorld = MutableStateFlow(NovaWorld.SCHOOL)
+    val selectedWorld: StateFlow<NovaWorld> = _selectedWorld.asStateFlow()
+
+    private val _activeTopic = MutableStateFlow("Projectile Motion & Optimal Launch")
+    val activeTopic: StateFlow<String> = _activeTopic.asStateFlow()
+
+    private val _selectedRole = MutableStateFlow(NovaRole.TEACHER)
+    val selectedRole: StateFlow<NovaRole> = _selectedRole.asStateFlow()
+
+    private val _selectedLab = MutableStateFlow(LabType.PROJECTILE_LAB)
+    val selectedLab: StateFlow<LabType> = _selectedLab.asStateFlow()
+
+    private val _chatMessages = MutableStateFlow<List<NovaChatMessage>>(emptyList())
+    val chatMessages: StateFlow<List<NovaChatMessage>> = _chatMessages.asStateFlow()
+
+    private val _isChatStreaming = MutableStateFlow(false)
+    val isChatStreaming: StateFlow<Boolean> = _isChatStreaming.asStateFlow()
+
+    private val _chatError = MutableStateFlow<String?>(null)
+    val chatError: StateFlow<String?> = _chatError.asStateFlow()
+
+    private val _explainState = MutableStateFlow<UiState<ExplainEvaluation>>(UiState.Idle)
+    val explainState: StateFlow<UiState<ExplainEvaluation>> = _explainState.asStateFlow()
+
+    private val _confusionState = MutableStateFlow<UiState<ConfusionHelp>>(UiState.Idle)
+    val confusionState: StateFlow<UiState<ConfusionHelp>> = _confusionState.asStateFlow()
+
+    private val _challengeState = MutableStateFlow<UiState<List<ChallengeQuestion>>>(UiState.Idle)
+    val challengeState: StateFlow<UiState<List<ChallengeQuestion>>> = _challengeState.asStateFlow()
+
+    private val _isSavingProfile = MutableStateFlow(false)
+    val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
+
+    private val _feedbackMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val feedbackMessage: SharedFlow<String> = _feedbackMessage.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            val local = prefsManager.preferencesFlow.first()
+            repository.ensureUserProfile(
+                defaultDisplayName = defaultDisplayName,
+                preferredLanguage = local.language,
+                themeMode = local.themeMode,
+                novaLiteMode = local.novaLiteMode
+            )
+        }
+        // Keep local DataStore synced with Firestore profile settings when profile loads
+        viewModelScope.launch {
+            profileState.collect { state ->
+                if (state is UiState.Success && state.data != null) {
+                    val p = state.data
+                    prefsManager.setLanguage(p.preferredLanguage)
+                    prefsManager.setThemeMode(p.themeMode)
+                    prefsManager.setNovaLiteMode(p.novaLiteMode)
+                }
+            }
+        }
+    }
+
+    fun selectWorld(world: NovaWorld) {
+        _selectedWorld.value = world
+        val firstLesson = NovaCatalog.lessons.firstOrNull { it.world == world }
+        if (firstLesson != null) {
+            _activeTopic.value = firstLesson.titleEn
+            _selectedLab.value = firstLesson.recommendedLab
+        }
+    }
+
+    fun setActiveContext(world: NovaWorld, topic: String, labType: LabType? = null) {
+        _selectedWorld.value = world
+        _activeTopic.value = topic
+        if (labType != null) _selectedLab.value = labType
+    }
+
+    fun selectRole(role: NovaRole) {
+        _selectedRole.value = role
+    }
+
+    fun selectLab(labType: LabType) {
+        _selectedLab.value = labType
+    }
+
+    fun toggleLanguage(currentLang: String) {
+        val next = if (currentLang == "ar") "en" else "ar"
+        viewModelScope.launch {
+            prefsManager.setLanguage(next)
+            repository.updatePreferencesOnly(preferredLanguage = next)
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            prefsManager.setThemeMode(mode)
+            repository.updatePreferencesOnly(themeMode = mode)
+        }
+    }
+
+    fun toggleNovaLite(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setNovaLiteMode(enabled)
+            repository.updatePreferencesOnly(novaLiteMode = enabled)
+        }
+    }
+
+    fun sendNovaMessage(prompt: String, isArabic: Boolean, novaLite: Boolean) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty() || _isChatStreaming.value) return
+        _chatError.value = null
+        val userMsg = NovaChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            isUser = true,
+            text = trimmed,
+            role = _selectedRole.value
+        )
+        val assistantId = "m_${System.currentTimeMillis() + 1}"
+        val priorHistory = _chatMessages.value
+        _chatMessages.value = priorHistory + userMsg + NovaChatMessage(
+            id = assistantId,
+            isUser = false,
+            text = "",
+            role = _selectedRole.value,
+            isStreaming = true
+        )
+        _isChatStreaming.value = true
+
+        val currentProfile = (profileState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            try {
+                aiService.streamNovaCompanion(
+                    userPrompt = trimmed,
+                    history = priorHistory,
+                    role = _selectedRole.value,
+                    world = _selectedWorld.value,
+                    topic = _activeTopic.value,
+                    profile = currentProfile,
+                    isArabic = isArabic,
+                    novaLite = novaLite
+                ).collect { fullText ->
+                    _chatMessages.value = _chatMessages.value.map { msg ->
+                        if (msg.id == assistantId) msg.copy(text = fullText, isStreaming = true) else msg
+                    }
+                }
+                _chatMessages.value = _chatMessages.value.map { msg ->
+                    if (msg.id == assistantId) msg.copy(isStreaming = false) else msg
+                }
+                repository.awardXp(5L)
+            } catch (e: Exception) {
+                val friendly = NovaAiService.mapFriendlyError(e, isArabic)
+                _chatError.value = friendly
+                _chatMessages.value = _chatMessages.value.filterNot { it.id == assistantId && it.text.isBlank() }
+            } finally {
+                _isChatStreaming.value = false
+            }
+        }
+    }
+
+    fun saveNovaNote(topic: String, content: String, isArabic: Boolean) {
+        viewModelScope.launch {
+            val result = repository.saveNovaNote(_selectedRole.value, _selectedWorld.value, topic, content)
+            if (result.isSuccess) {
+                _feedbackMessage.tryEmit(if (isArabic) "تم حفظ الشرح في ملاحظات نوفا" else "Saved to Nova Notes")
+            } else {
+                _feedbackMessage.tryEmit(result.exceptionOrNull()?.localizedMessage ?: "Failed to save note")
+            }
+        }
+    }
+
+    fun deleteNovaNote(noteId: String) {
+        viewModelScope.launch {
+            repository.deleteNovaNote(noteId)
+        }
+    }
+
+    fun runExplainItBack(
+        topic: String,
+        learnerExplanation: String?,
+        reexplainMode: Boolean,
+        isArabic: Boolean
+    ) {
+        _explainState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val eval = aiService.evaluateExplainItBack(
+                    topic = topic,
+                    world = _selectedWorld.value,
+                    learnerExplanation = learnerExplanation,
+                    reexplainMode = reexplainMode,
+                    isArabic = isArabic
+                )
+                _explainState.value = UiState.Success(eval)
+                repository.savePracticeRecord(
+                    world = _selectedWorld.value,
+                    labType = LabType.EXPLAIN_IT_BACK.name,
+                    title = topic,
+                    summary = eval.nextStep.ifBlank { eval.strengths.firstOrNull() ?: "Explain It Back completed" },
+                    score = eval.masteryScore
+                )
+            } catch (e: Exception) {
+                _explainState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
+            }
+        }
+    }
+
+    fun resetExplainState() {
+        _explainState.value = UiState.Idle
+    }
+
+    fun runConfusionButton(topic: String, confusionNote: String, isArabic: Boolean) {
+        _confusionState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val help = aiService.explainConfusion(
+                    topic = topic,
+                    world = _selectedWorld.value,
+                    confusionNote = confusionNote,
+                    isArabic = isArabic
+                )
+                _confusionState.value = UiState.Success(help)
+            } catch (e: Exception) {
+                _confusionState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
+            }
+        }
+    }
+
+    fun resetConfusionState() {
+        _confusionState.value = UiState.Idle
+    }
+
+    fun startAdaptiveChallenge(world: NovaWorld, topic: String, isArabic: Boolean) {
+        _challengeState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val questions = aiService.generateAdaptiveChallenge(world, topic, isArabic)
+                _challengeState.value = UiState.Success(questions)
+            } catch (e: Exception) {
+                _challengeState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
+            }
+        }
+    }
+
+    fun recordChallengeResult(world: NovaWorld, topic: String, scorePercent: Int, isArabic: Boolean) {
+        viewModelScope.launch {
+            val res = repository.savePracticeRecord(
+                world = world,
+                labType = LabType.CHALLENGE_QUIZ.name,
+                title = topic,
+                summary = if (isArabic) "نتيجة التحدي التكيفي: $scorePercent%" else "Adaptive Challenge score: $scorePercent%",
+                score = scorePercent
+            )
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(if (isArabic) "تم تسجيل النتيجة (+15 XP)" else "Challenge score saved (+15 XP)")
+            }
+        }
+    }
+
+    fun resetChallengeState() {
+        _challengeState.value = UiState.Idle
+    }
+
+    fun toggleLessonCompleted(lesson: LessonCatalogItem, existing: LessonProgress?, isArabic: Boolean) {
+        val nextCompleted = !(existing?.completed ?: false)
+        viewModelScope.launch {
+            val res = repository.upsertLessonProgress(
+                lessonId = lesson.id,
+                world = lesson.world,
+                title = if (isArabic) lesson.titleAr else lesson.titleEn,
+                completed = nextCompleted,
+                bookmarked = existing?.bookmarked ?: false,
+                masteryScore = if (nextCompleted) maxOf(existing?.masteryScore?.toInt() ?: 0, 85) else (existing?.masteryScore?.toInt() ?: 0),
+                notes = existing?.notes
+            )
+            if (res.isSuccess && nextCompleted) {
+                repository.awardXp(20L)
+                _feedbackMessage.tryEmit(if (isArabic) "أحسنت! تم إتمام الدرس (+20 XP)" else "Lesson completed! (+20 XP)")
+            }
+        }
+    }
+
+    fun toggleLessonBookmark(lesson: LessonCatalogItem, existing: LessonProgress?, isArabic: Boolean) {
+        val nextBookmarked = !(existing?.bookmarked ?: false)
+        viewModelScope.launch {
+            val res = repository.upsertLessonProgress(
+                lessonId = lesson.id,
+                world = lesson.world,
+                title = if (isArabic) lesson.titleAr else lesson.titleEn,
+                completed = existing?.completed ?: false,
+                bookmarked = nextBookmarked,
+                masteryScore = existing?.masteryScore?.toInt() ?: 0,
+                notes = existing?.notes
+            )
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(
+                    if (nextBookmarked) {
+                        if (isArabic) "تم الحفظ للقراءة دون اتصال" else "Saved for Nova Lite offline reading"
+                    } else {
+                        if (isArabic) "تمت إزالة الحفظ" else "Removed from saved lessons"
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveLessonNotes(lesson: LessonCatalogItem, existing: LessonProgress?, notes: String, isArabic: Boolean) {
+        viewModelScope.launch {
+            val res = repository.upsertLessonProgress(
+                lessonId = lesson.id,
+                world = lesson.world,
+                title = if (isArabic) lesson.titleAr else lesson.titleEn,
+                completed = existing?.completed ?: false,
+                bookmarked = existing?.bookmarked ?: true,
+                masteryScore = existing?.masteryScore?.toInt() ?: 50,
+                notes = notes
+            )
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(if (isArabic) "تم حفظ ملاحظاتك" else "Study notes saved")
+            } else {
+                _feedbackMessage.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "Failed to save notes")
+            }
+        }
+    }
+
+    fun saveLabExperiment(
+        world: NovaWorld,
+        labType: LabType,
+        title: String,
+        summary: String,
+        score: Int,
+        isArabic: Boolean
+    ) {
+        viewModelScope.launch {
+            val res = repository.savePracticeRecord(world, labType.name, title, summary, score)
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(if (isArabic) "تم حفظ التجربة في سجل الممارسة (+15 XP)" else "Practice record saved (+15 XP)")
+            } else {
+                _feedbackMessage.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "Failed to save record")
+            }
+        }
+    }
+
+    fun publishCommunityPost(world: NovaWorld, title: String, body: String, isArabic: Boolean) {
+        val currentProfile = (profileState.value as? UiState.Success)?.data
+        val authorName = currentProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+        viewModelScope.launch {
+            val res = repository.createCommunityPost(authorName, world, title, body)
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(if (isArabic) "تم نشر مشاركتك (+10 XP)" else "Insight published (+10 XP)")
+            } else {
+                _feedbackMessage.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "Failed to publish post")
+            }
+        }
+    }
+
+    fun likeCommunityPost(post: CommunityPost) {
+        viewModelScope.launch {
+            repository.likeCommunityPost(post.id, post.likesCount)
+        }
+    }
+
+    fun deleteCommunityPost(postId: String) {
+        viewModelScope.launch {
+            repository.deleteCommunityPost(postId)
+        }
+    }
+
+    fun updateAvatarPhoto(avatarBase64: String?, isArabic: Boolean) {
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            val res = repository.updateAvatarOnly(avatarBase64)
+            _isSavingProfile.value = false
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(
+                    if (avatarBase64 == null) {
+                        if (isArabic) "تم حذف الصورة الشخصية" else "Profile photo removed"
+                    } else {
+                        if (isArabic) "تم حفظ الصورة الشخصية في السحابة بنجاح" else "Profile photo saved permanently!"
+                    }
+                )
+            } else {
+                _feedbackMessage.tryEmit(
+                    res.exceptionOrNull()?.localizedMessage
+                        ?: if (isArabic) "فشل حفظ الصورة الشخصية" else "Failed to save profile photo"
+                )
+            }
+        }
+    }
+
+    fun saveFullProfile(
+        displayName: String,
+        avatarBase64: String?,
+        bio: String?,
+        birthDate: String?,
+        country: String?,
+        city: String?,
+        educationLevel: NovaWorld,
+        institution: String?,
+        department: String?,
+        interests: List<String>,
+        learningGoals: List<String>,
+        preferredSubjects: List<String>,
+        preferredWorld: NovaWorld,
+        preferredLanguage: String,
+        themeMode: String,
+        novaLiteMode: Boolean,
+        isArabic: Boolean
+    ) {
+        viewModelScope.launch {
+            _isSavingProfile.value = true
+            prefsManager.setLanguage(preferredLanguage)
+            prefsManager.setThemeMode(themeMode)
+            prefsManager.setNovaLiteMode(novaLiteMode)
+            val res = repository.updateUserProfile(
+                displayName = displayName,
+                avatarBase64 = avatarBase64,
+                bio = bio,
+                birthDate = birthDate,
+                country = country,
+                city = city,
+                educationLevel = educationLevel,
+                institution = institution,
+                department = department,
+                interests = interests,
+                learningGoals = learningGoals,
+                preferredSubjects = preferredSubjects,
+                preferredWorld = preferredWorld,
+                preferredLanguage = preferredLanguage,
+                themeMode = themeMode,
+                novaLiteMode = novaLiteMode
+            )
+            _isSavingProfile.value = false
+            if (res.isSuccess) {
+                _feedbackMessage.tryEmit(
+                    if (isArabic) "تم حفظ الملف الشخصي والتفضيلات بنجاح" else "Profile & preferences saved!"
+                )
+            } else {
+                _feedbackMessage.tryEmit(
+                    res.exceptionOrNull()?.localizedMessage
+                        ?: if (isArabic) "تعذر حفظ الملف الشخصي" else "Failed to save profile"
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,261 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidWorld(world) {
+      return world in ['SCHOOL', 'UNIVERSITY', 'PROFESSIONAL', 'RESEARCH'];
+    }
+
+    function isValidBoundedStringList(listVal, maxItems, maxLen) {
+      return listVal is list &&
+             listVal.size() <= maxItems &&
+             (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxLen));
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('avatarBase64' in data) || data.avatarBase64 == null || (data.avatarBase64 is string && data.avatarBase64.size() <= 140000)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 400)) &&
+             (!('birthDate' in data) || data.birthDate == null || (data.birthDate is string && data.birthDate.size() <= 20)) &&
+             (!('country' in data) || data.country == null || (data.country is string && data.country.size() <= 80)) &&
+             (!('city' in data) || data.city == null || (data.city is string && data.city.size() <= 80)) &&
+             isValidWorld(data.educationLevel) &&
+             (!('institution' in data) || data.institution == null || (data.institution is string && data.institution.size() <= 120)) &&
+             (!('department' in data) || data.department == null || (data.department is string && data.department.size() <= 120)) &&
+             (!('interests' in data) || isValidBoundedStringList(data.interests, 10, 40)) &&
+             (!('learningGoals' in data) || isValidBoundedStringList(data.learningGoals, 10, 80)) &&
+             (!('preferredSubjects' in data) || isValidBoundedStringList(data.preferredSubjects, 10, 40)) &&
+             isValidWorld(data.preferredWorld) &&
+             data.preferredLanguage in ['en', 'ar'] &&
+             data.themeMode in ['system', 'light', 'dark'] &&
+             data.novaLiteMode is bool &&
+             data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 10000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000;
+    }
+
+    function isValidLessonProgress(data) {
+      return data.lessonId is string && data.lessonId.size() >= 1 && data.lessonId.size() <= 128 &&
+             isValidWorld(data.world) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.completed is bool &&
+             data.bookmarked is bool &&
+             data.masteryScore is int && data.masteryScore >= 0 && data.masteryScore <= 100 &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 1000));
+    }
+
+    function isValidPracticeRecord(data) {
+      return isValidWorld(data.world) &&
+             data.labType in ['PROJECTILE_LAB', 'COMPOUND_LAB', 'ALGORITHM_LAB', 'RESEARCH_SYNTHESIS', 'EXPLAIN_IT_BACK', 'CHALLENGE_QUIZ'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1500 &&
+             data.score is int && data.score >= 0 && data.score <= 100;
+    }
+
+    function isValidNovaNote(data) {
+      return data.role in ['TEACHER', 'GUIDE', 'PARTNER'] &&
+             isValidWorld(data.world) &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 160 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 4000;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             isValidWorld(data.world) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
+             data.visibility == 'PUBLIC' &&
+             data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 1000000;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'educationLevel', 'preferredWorld',
+                         'preferredLanguage', 'themeMode', 'novaLiteMode',
+                         'xpPoints', 'streakDays', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'avatarBase64', 'bio', 'birthDate',
+                         'country', 'city', 'educationLevel', 'institution', 'department',
+                         'interests', 'learningGoals', 'preferredSubjects',
+                         'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
+                         'xpPoints', 'streakDays', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'avatarBase64', 'bio', 'birthDate',
+                         'country', 'city', 'educationLevel', 'institution', 'department',
+                         'interests', 'learningGoals', 'preferredSubjects',
+                         'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
+                         'xpPoints', 'streakDays', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /lesson_progress/{lessonId} {
+        allow get: if isOwner(userId) && isValidId(lessonId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(lessonId) &&
+                         incoming().lessonId == lessonId &&
+                         incoming().keys().hasAll([
+                           'lessonId', 'world', 'title', 'completed', 'bookmarked',
+                           'masteryScore', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'lessonId', 'world', 'title', 'completed', 'bookmarked',
+                           'masteryScore', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidLessonProgress(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(lessonId) &&
+                         incoming().lessonId == existing().lessonId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidLessonProgress(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'world', 'title', 'completed', 'bookmarked', 'masteryScore', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(lessonId);
+      }
+
+      match /practice_records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().keys().hasAll([
+                           'world', 'labType', 'title', 'summary', 'score', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'world', 'labType', 'title', 'summary', 'score', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidPracticeRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(recordId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidPracticeRecord(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'world', 'labType', 'title', 'summary', 'score', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      match /nova_notes/{noteId} {
+        allow get: if isOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().keys().hasAll([
+                           'role', 'world', 'topic', 'content', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'role', 'world', 'topic', 'content', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidNovaNote(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(noteId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidNovaNote(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'role', 'world', 'topic', 'content', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(noteId);
+      }
+    }
+
+    match /community_posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && resource.data.visibility == 'PUBLIC';
+      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().likesCount == 0 &&
+                       incoming().keys().hasAll([
+                         'authorId', 'authorName', 'world', 'title', 'body',
+                         'visibility', 'likesCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorId', 'authorName', 'world', 'title', 'body',
+                         'visibility', 'likesCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCommunityPost(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidCommunityPost(incoming()) && (
+                         (existing().authorId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'authorName', 'world', 'title', 'body', 'updatedAt'
+                          ])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt']) &&
+                          incoming().likesCount == existing().likesCount + 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+    }
+  }
+}

@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Learner profile, educational background, avatar, and personalization preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Learner display name." },
+        "avatarBase64": { "type": "string", "description": "Compressed 256x256 JPEG/WebP profile avatar encoded as Base64." },
+        "bio": { "type": "string", "description": "Short personal learning bio." },
+        "birthDate": { "type": "string", "description": "Optional birth date string." },
+        "country": { "type": "string", "description": "Learner country." },
+        "city": { "type": "string", "description": "Learner city." },
+        "educationLevel": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Current educational stage."
+        },
+        "institution": { "type": "string", "description": "School, university, or organization name." },
+        "department": { "type": "string", "description": "Optional academic department or specialty." },
+        "interests": { "type": "array", "description": "Up to 10 learning interests." },
+        "learningGoals": { "type": "array", "description": "Up to 10 personal learning goals." },
+        "preferredSubjects": { "type": "array", "description": "Up to 10 preferred subjects." },
+        "preferredWorld": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Default NovaLearn educational world."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "ar"],
+          "description": "UI and Nova mentor language."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["system", "light", "dark"],
+          "description": "App appearance mode."
+        },
+        "novaLiteMode": { "type": "boolean", "description": "Low-bandwidth Nova Lite mode flag." },
+        "xpPoints": { "type": "integer", "description": "Total learning XP earned." },
+        "streakDays": { "type": "integer", "description": "Current active learning streak." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "educationLevel",
+        "preferredWorld",
+        "preferredLanguage",
+        "themeMode",
+        "novaLiteMode",
+        "xpPoints",
+        "streakDays",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-user progress, offline bookmarking, and mastery tracking for a lesson.",
+      "type": "object",
+      "properties": {
+        "lessonId": { "type": "string", "description": "Identifier of the lesson." },
+        "world": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Educational world of the lesson."
+        },
+        "title": { "type": "string", "description": "Lesson title." },
+        "completed": { "type": "boolean", "description": "Whether the learner completed the lesson." },
+        "bookmarked": { "type": "boolean", "description": "Whether the lesson is saved for Nova Lite offline access." },
+        "masteryScore": { "type": "integer", "description": "Mastery score from 0 to 100." },
+        "notes": { "type": "string", "description": "Personal study notes for the lesson." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["lessonId", "world", "title", "completed", "bookmarked", "masteryScore", "createdAt", "updatedAt"]
+    },
+    "PracticeRecord": {
+      "title": "PracticeRecord",
+      "description": "Saved hands-on Nova Lab experiment, Explain-It-Back evaluation, or Challenge score.",
+      "type": "object",
+      "properties": {
+        "world": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Associated educational world."
+        },
+        "labType": {
+          "type": "string",
+          "enum": ["PROJECTILE_LAB", "COMPOUND_LAB", "ALGORITHM_LAB", "RESEARCH_SYNTHESIS", "EXPLAIN_IT_BACK", "CHALLENGE_QUIZ"],
+          "description": "Type of practice activity."
+        },
+        "title": { "type": "string", "description": "Activity title." },
+        "summary": { "type": "string", "description": "Results, parameters, or Nova feedback summary." },
+        "score": { "type": "integer", "description": "Score from 0 to 100." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["world", "labType", "title", "summary", "score", "createdAt", "updatedAt"]
+    },
+    "NovaNote": {
+      "title": "NovaNote",
+      "description": "Saved AI guidance or visual explanation from Nova Companion.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["TEACHER", "GUIDE", "PARTNER"],
+          "description": "Nova role used for the note."
+        },
+        "world": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Associated world."
+        },
+        "topic": { "type": "string", "description": "Topic heading." },
+        "content": { "type": "string", "description": "Saved explanation or visual summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["role", "world", "topic", "content", "createdAt", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Collaborative study insight or question shared in Nova Community.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of the post author." },
+        "authorName": { "type": "string", "description": "Display name of the author." },
+        "world": {
+          "type": "string",
+          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
+          "description": "Educational world tag."
+        },
+        "title": { "type": "string", "description": "Post title." },
+        "body": { "type": "string", "description": "Post content." },
+        "visibility": { "type": "string", "enum": ["PUBLIC"], "description": "Visibility scope." },
+        "likesCount": { "type": "integer", "description": "Number of helpful likes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["authorId", "authorName", "world", "title", "body", "visibility", "likesCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private learner profile document owned by userId."
+    },
+    "/users/{userId}/lesson_progress/{lessonId}": {
+      "schema": { "$ref": "#/entities/LessonProgress" },
+      "description": "Learner lesson progress, bookmarks, and notes."
+    },
+    "/users/{userId}/practice_records/{recordId}": {
+      "schema": { "$ref": "#/entities/PracticeRecord" },
+      "description": "Learner Nova Lab and Explain-It-Back practice records."
+    },
+    "/users/{userId}/nova_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NovaNote" },
+      "description": "Learner saved Nova Companion explanations."
+    },
+    "/community_posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Shared Nova Community learning insights and questions."
+    }
+  }
+}

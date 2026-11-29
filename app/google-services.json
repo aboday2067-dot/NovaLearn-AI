@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "252466539618-0g2ge74dq4ikfaa2cbn6kt0sgo3iapi4.apps.googleusercontent.com",
+          "client_id": "252466539618-slnd8hg88cbuit4b7g13e0f1fsv0coo7.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.aistudio.novalearn.kqzmwx",
-            "certificate_hash": "248ae8808da210ea6caa3221f145be62527f65e0"
+            "certificate_hash": "e21c6d27399dfd03d6ab0b864afef696a15c015c"
           }
         },
         {
