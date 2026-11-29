@@ -9,6 +9,8 @@ import com.example.data.NovaFirestoreRepository
 import com.example.model.ChallengeQuestion
 import com.example.model.CommunityPost
 import com.example.model.ConfusionHelp
+import com.example.model.CurriculumExamPrep
+import com.example.model.CurriculumModule
 import com.example.model.ExplainEvaluation
 import com.example.model.LabType
 import com.example.model.LearnerFollowUpContext
@@ -88,8 +90,22 @@ class NovaViewModel(
     val communityPostsState: StateFlow<UiState<List<CommunityPost>>> =
         repository.observeCommunityPosts(currentUserId).toUiStateFlow()
 
+    val curriculaState: StateFlow<UiState<List<CurriculumModule>>> =
+        repository.observeCurricula(currentUserId).toUiStateFlow()
+
     private val _selectedWorld = MutableStateFlow(NovaWorld.SCHOOL)
     val selectedWorld: StateFlow<NovaWorld> = _selectedWorld.asStateFlow()
+
+    private val _selectedAcademicYear = MutableStateFlow<String?>(null)
+    val selectedAcademicYear: StateFlow<String?> = _selectedAcademicYear.asStateFlow()
+
+    private val _selectedGradeOrLevel = MutableStateFlow<String?>(null)
+    val selectedGradeOrLevel: StateFlow<String?> = _selectedGradeOrLevel.asStateFlow()
+
+    private val _selectedSubject = MutableStateFlow<String?>(null)
+    val selectedSubject: StateFlow<String?> = _selectedSubject.asStateFlow()
+
+    private var hasLocalAcademicOverride = false
 
     private val _activeTopic = MutableStateFlow("Projectile Motion & Optimal Launch")
     val activeTopic: StateFlow<String> = _activeTopic.asStateFlow()
@@ -117,6 +133,9 @@ class NovaViewModel(
 
     private val _challengeState = MutableStateFlow<UiState<List<ChallengeQuestion>>>(UiState.Idle)
     val challengeState: StateFlow<UiState<List<ChallengeQuestion>>> = _challengeState.asStateFlow()
+
+    private val _examPrepState = MutableStateFlow<UiState<CurriculumExamPrep>>(UiState.Idle)
+    val examPrepState: StateFlow<UiState<CurriculumExamPrep>> = _examPrepState.asStateFlow()
 
     private val _isSavingProfile = MutableStateFlow(false)
     val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
@@ -184,6 +203,15 @@ class NovaViewModel(
                     prefsManager.setLanguage(p.preferredLanguage)
                     prefsManager.setThemeMode(p.themeMode)
                     prefsManager.setNovaLiteMode(p.novaLiteMode)
+                    if (!hasLocalAcademicOverride) {
+                        _selectedWorld.value = NovaWorld.fromRaw(p.preferredWorld)
+                        _selectedAcademicYear.value = p.selectedAcademicYear
+                        _selectedGradeOrLevel.value = p.selectedGradeOrLevel
+                        _selectedSubject.value = p.selectedSubject
+                        if (!p.selectedSubject.isNullOrBlank()) {
+                            _activeTopic.value = p.selectedSubject
+                        }
+                    }
                     if (_mentorCheckIn.value == null) {
                         _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(
                             buildFollowUpContext(p.preferredLanguage == "ar"),
@@ -192,6 +220,21 @@ class NovaViewModel(
                     }
                 }
             }
+        }
+    }
+
+    private fun matchingCurricula(
+        world: NovaWorld = _selectedWorld.value,
+        year: String? = _selectedAcademicYear.value,
+        grade: String? = _selectedGradeOrLevel.value,
+        subject: String? = _selectedSubject.value
+    ): List<CurriculumModule> {
+        val all = (curriculaState.value as? UiState.Success)?.data.orEmpty()
+        return all.filter { mod ->
+            mod.world == world.name &&
+                (year.isNullOrBlank() || mod.academicYear == year) &&
+                (grade.isNullOrBlank() || mod.gradeOrLevel == grade) &&
+                (subject.isNullOrBlank() || mod.subjectName == subject)
         }
     }
 
@@ -218,6 +261,20 @@ class NovaViewModel(
         }
         val learnerName = profile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
 
+        val scopedModules = if (!_selectedSubject.value.isNullOrBlank()) {
+            matchingCurricula()
+        } else {
+            emptyList()
+        }
+        val bookTitle = scopedModules.map { it.textbookTitle }.distinct().joinToString(" / ").ifBlank { null }
+        val syllabusExcerpt = scopedModules.joinToString("\n") {
+            "[${it.unitOrChapter}] ${it.syllabusContent}"
+        }.take(2500).ifBlank { null }
+        val unitTitles = scopedModules.map { it.unitOrChapter }.distinct()
+        val hasLock = (!_selectedSubject.value.isNullOrBlank() &&
+            (_selectedWorld.value == NovaWorld.SCHOOL || _selectedWorld.value == NovaWorld.UNIVERSITY)) ||
+            scopedModules.any { it.strictScope }
+
         return LearnerFollowUpContext(
             learnerName = learnerName,
             xpPoints = profile?.xpPoints ?: 25L,
@@ -230,7 +287,14 @@ class NovaViewModel(
             nextLessonTitle = nextLesson?.let { if (isArabic) it.titleAr else it.titleEn },
             bookmarkedTitles = bookmarked.map { if (isArabic) it.titleAr else it.titleEn },
             recentPracticeSummary = recentSummary,
-            needsReviewTopics = lowScoreTopics
+            needsReviewTopics = lowScoreTopics,
+            academicYear = _selectedAcademicYear.value,
+            gradeOrLevel = _selectedGradeOrLevel.value,
+            subjectName = _selectedSubject.value,
+            textbookTitle = bookTitle,
+            syllabusExcerpt = syllabusExcerpt,
+            curriculumUnitTitles = unitTitles,
+            strictCurriculumLock = hasLock
         )
     }
 
@@ -280,12 +344,139 @@ class NovaViewModel(
     }
 
     fun selectWorld(world: NovaWorld) {
+        val worldChanged = _selectedWorld.value != world
         _selectedWorld.value = world
         val firstLesson = NovaCatalog.lessons.firstOrNull { it.world == world }
         if (firstLesson != null) {
             _activeTopic.value = firstLesson.titleEn
             _selectedLab.value = firstLesson.recommendedLab
         }
+        if (worldChanged) {
+            hasLocalAcademicOverride = true
+            _selectedAcademicYear.value = null
+            _selectedGradeOrLevel.value = null
+            _selectedSubject.value = null
+            viewModelScope.launch {
+                repository.updateAcademicSelection(world, null, null, null)
+            }
+        }
+    }
+
+    fun selectAcademicScope(
+        academicYear: String?,
+        gradeOrLevel: String?,
+        subjectName: String?,
+        isArabic: Boolean
+    ) {
+        hasLocalAcademicOverride = true
+        _selectedAcademicYear.value = academicYear
+        _selectedGradeOrLevel.value = gradeOrLevel
+        _selectedSubject.value = subjectName
+        _examPrepState.value = UiState.Idle
+        if (!subjectName.isNullOrBlank()) {
+            _activeTopic.value = subjectName
+        }
+        val world = _selectedWorld.value
+        viewModelScope.launch {
+            repository.updateAcademicSelection(world, academicYear, gradeOrLevel, subjectName)
+            if (!subjectName.isNullOrBlank()) {
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val unitCount = matchingCurricula(world, academicYear, gradeOrLevel, subjectName).size
+                    val spoken = if (isArabic) {
+                        "تم قفل المنهج بدقة على: ${gradeOrLevel.orEmpty()}، مادة $subjectName للسنة الدراسية ${academicYear.orEmpty()}. يوجد $unitCount وحدات مخزنة، ولن أتجاوز هذا المنهج إطلاقاً."
+                    } else {
+                        "Curriculum locked strictly to ${gradeOrLevel.orEmpty()}, $subjectName for ${academicYear.orEmpty()} with $unitCount stored units. I will stay strictly inside your chosen syllabus."
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "scope_lock_${System.currentTimeMillis()}"))
+                }
+            }
+        }
+        refreshMentorCheckIn(isArabic)
+    }
+
+    fun selectCurriculumUnitForStudy(module: CurriculumModule, isArabic: Boolean) {
+        hasLocalAcademicOverride = true
+        val targetWorld = NovaWorld.fromRaw(module.world)
+        _selectedWorld.value = targetWorld
+        _selectedAcademicYear.value = module.academicYear
+        _selectedGradeOrLevel.value = module.gradeOrLevel
+        _selectedSubject.value = module.subjectName
+        _activeTopic.value = "${module.subjectName} — ${module.unitOrChapter}"
+        _selectedRole.value = NovaRole.TEACHER
+
+        val opener = if (isArabic) {
+            "تم فتح المنهج المعتمد بدقة:\n• المرحلة/الصف: ${module.gradeOrLevel} (${module.academicYear})\n• المادة: ${module.subjectName}\n• الكتاب: ${module.textbookTitle}\n• الوحدة: ${module.unitOrChapter}\n\nملخص المنهج المخزن:\n${module.syllabusContent}\n\nأنا جاهز لشرح أي جزئية أو اختبارك داخل حدود هذه الوحدة فقط!"
+        } else {
+            "Opened your approved syllabus strictly:\n• Grade/Level: ${module.gradeOrLevel} (${module.academicYear})\n• Subject: ${module.subjectName}\n• Textbook: ${module.textbookTitle}\n• Unit: ${module.unitOrChapter}\n\nStored syllabus:\n${module.syllabusContent}\n\nAsk anything or request a quiz — I will stay strictly within this unit!"
+        }
+        _chatMessages.value = _chatMessages.value + NovaChatMessage(
+            id = "curr_${System.currentTimeMillis()}",
+            isUser = false,
+            text = opener,
+            role = NovaRole.TEACHER
+        )
+
+        viewModelScope.launch {
+            repository.updateAcademicSelection(
+                preferredWorld = targetWorld,
+                academicYear = module.academicYear,
+                gradeOrLevel = module.gradeOrLevel,
+                subjectName = module.subjectName
+            )
+            val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+            if (autoVoice) {
+                val spoken = if (isArabic) {
+                    "أهلاً بك في ${module.unitOrChapter} من كتاب ${module.textbookTitle} لمادة ${module.subjectName}. أنا معك خطوة بخطوة داخل هذا المنهج المحدد فقط."
+                } else {
+                    "Welcome to ${module.unitOrChapter} from ${module.textbookTitle} for ${module.subjectName}. I will guide you step by step strictly inside this syllabus."
+                }
+                _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "unit_study_${module.id}"))
+            }
+        }
+        refreshMentorCheckIn(isArabic)
+    }
+
+    fun generateCurriculumExamPrep(
+        world: NovaWorld,
+        academicYear: String,
+        gradeOrLevel: String,
+        subjectName: String,
+        textbookTitle: String,
+        syllabusContent: String,
+        isArabic: Boolean
+    ) {
+        _examPrepState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val prep = aiService.generateCurriculumExamPrep(
+                    world = world,
+                    academicYear = academicYear,
+                    gradeOrLevel = gradeOrLevel,
+                    subjectName = subjectName,
+                    textbookTitle = textbookTitle,
+                    syllabusContent = syllabusContent,
+                    isArabic = isArabic
+                )
+                _examPrepState.value = UiState.Success(prep)
+                repository.awardXp(10L)
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val spoken = if (isArabic) {
+                        "ملخص الامتحان الذكي جاهز لمادة $subjectName: ${prep.keyFormulasOrConcepts.take(2).joinToString("، ")}. ${prep.examTip}"
+                    } else {
+                        "Your AI exam revision pack for $subjectName is ready: ${prep.keyFormulasOrConcepts.take(2).joinToString(", ")}. ${prep.examTip}"
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "exam_prep_${System.currentTimeMillis()}"))
+                }
+            } catch (e: Exception) {
+                _examPrepState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
+            }
+        }
+    }
+
+    fun resetExamPrepState() {
+        _examPrepState.value = UiState.Idle
     }
 
     fun setActiveContext(world: NovaWorld, topic: String, labType: LabType? = null) {
@@ -490,11 +681,40 @@ class NovaViewModel(
         _confusionState.value = UiState.Idle
     }
 
-    fun startAdaptiveChallenge(world: NovaWorld, topic: String, isArabic: Boolean) {
+    fun startAdaptiveChallenge(
+        world: NovaWorld,
+        topic: String,
+        isArabic: Boolean,
+        explicitScopeContext: String? = null
+    ) {
         _challengeState.value = UiState.Loading
         viewModelScope.launch {
             try {
-                val questions = aiService.generateAdaptiveChallenge(world, topic, isArabic)
+                val scopeContext = explicitScopeContext ?: run {
+                    val subject = _selectedSubject.value
+                    val mods = if (!subject.isNullOrBlank()) {
+                        matchingCurricula(world = world, subject = subject)
+                    } else {
+                        emptyList()
+                    }
+                    if (mods.isNotEmpty()) {
+                        buildString {
+                            appendLine("Year: ${_selectedAcademicYear.value.orEmpty()} | Grade/Level: ${_selectedGradeOrLevel.value.orEmpty()} | Subject: $subject")
+                            mods.forEach { m ->
+                                appendLine("Book: ${m.textbookTitle} | Unit: ${m.unitOrChapter}")
+                                appendLine("Syllabus: ${m.syllabusContent}")
+                            }
+                        }.take(3000)
+                    } else {
+                        null
+                    }
+                }
+                val questions = aiService.generateAdaptiveChallenge(
+                    world = world,
+                    topic = topic,
+                    isArabic = isArabic,
+                    curriculumScopeContext = scopeContext
+                )
                 _challengeState.value = UiState.Success(questions)
             } catch (e: Exception) {
                 _challengeState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))

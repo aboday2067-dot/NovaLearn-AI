@@ -1,5 +1,6 @@
 package com.example
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -60,10 +61,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.core.LocalAppPreferences
 import com.example.core.NovaVoiceAssistant
 import com.example.core.PreferencesManager
@@ -72,10 +75,12 @@ import com.example.core.configureAppCheck
 import com.example.core.stringsFor
 import com.example.data.NovaAdvancedAiService
 import com.example.data.NovaAiService
+import com.example.data.NovaCommunityRepository
 import com.example.data.NovaFirestoreRepository
 import com.example.data.attemptAutoSignIn
 import com.example.data.authStateFlow
 import com.example.data.signOutUser
+import com.example.model.AdminConstants
 import com.example.model.LessonCatalogItem
 import com.example.model.NovaCatalog
 import com.example.model.NovaRole
@@ -86,10 +91,13 @@ import com.example.ui.components.ConfusionHelpSheet
 import com.example.ui.components.ExplainItBackSheet
 import com.example.ui.components.GlobalNovaHeader
 import com.example.ui.components.NovaWelcomeDialog
+import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.DiscoverHomeScreen
 import com.example.ui.screens.LessonDetailScreen
+import com.example.ui.screens.LiveCallScreen
+import com.example.ui.screens.LiveChallengeArenaScreen
 import com.example.ui.screens.NovaCompanionScreen
 import com.example.ui.screens.NovaLabScreen
 import com.example.ui.screens.NovaVisualLensScreen
@@ -97,8 +105,10 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SocraticDebateScreen
 import com.example.ui.screens.SpacedMasteryScreen
 import com.example.ui.screens.TeachNovaScreen
+import com.example.ui.screens.WhatsAppChatRoomScreen
 import com.example.ui.theme.NovaLearnTheme
 import com.example.viewmodel.NovaAdvancedViewModel
+import com.example.viewmodel.NovaCommunityViewModel
 import com.example.viewmodel.NovaViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -114,7 +124,11 @@ private const val ROUTE_DEBATE_ARENA = "debate_arena"
 private const val ROUTE_NOVA = "nova"
 private const val ROUTE_LAB = "lab"
 private const val ROUTE_COMMUNITY = "community"
+private const val ROUTE_CHAT_ROOM = "chat_room/{isGroup}/{targetId}/{title}"
+private const val ROUTE_LIVE_CALL = "live_call/{roomId}"
+private const val ROUTE_LIVE_CHALLENGE = "live_challenge/{challengeId}"
 private const val ROUTE_PROFILE = "profile"
+private const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
 
 private enum class TopLevelTab(
     val route: String,
@@ -190,8 +204,10 @@ fun NovaLearnRootApp() {
                     )
                 } else {
                     key(user.uid) {
+                        val isAdmin = user.email?.equals(AdminConstants.ADMIN_EMAIL, ignoreCase = true) == true
                         AuthenticatedNovaShell(
                             uid = user.uid,
+                            isAdmin = isAdmin,
                             defaultDisplayName = user.displayName?.takeIf { it.isNotBlank() }
                                 ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
                                 ?: "Nova Learner",
@@ -210,6 +226,7 @@ fun NovaLearnRootApp() {
 @Composable
 private fun AuthenticatedNovaShell(
     uid: String,
+    isAdmin: Boolean,
     defaultDisplayName: String,
     localPrefs: LocalAppPreferences,
     onSignOut: () -> Unit
@@ -251,13 +268,37 @@ private fun AuthenticatedNovaShell(
         }
     )
 
+    val communityViewModel: NovaCommunityViewModel = viewModel(
+        key = "${uid}_comm_$isAdmin",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                NovaCommunityViewModel(
+                    communityRepo = NovaCommunityRepository(db),
+                    firestoreRepo = NovaFirestoreRepository(db),
+                    aiService = NovaAiService(),
+                    currentUserId = uid,
+                    isAdmin = isAdmin
+                )
+            }
+        }
+    )
+
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val progressState by viewModel.lessonProgressState.collectAsStateWithLifecycle()
     val recordsState by viewModel.practiceRecordsState.collectAsStateWithLifecycle()
     val notesState by viewModel.novaNotesState.collectAsStateWithLifecycle()
     val postsState by viewModel.communityPostsState.collectAsStateWithLifecycle()
+    val curriculaState by viewModel.curriculaState.collectAsStateWithLifecycle()
 
     val selectedWorld by viewModel.selectedWorld.collectAsStateWithLifecycle()
+    val selectedAcademicYear by viewModel.selectedAcademicYear.collectAsStateWithLifecycle()
+    val selectedGradeOrLevel by viewModel.selectedGradeOrLevel.collectAsStateWithLifecycle()
+    val selectedSubject by viewModel.selectedSubject.collectAsStateWithLifecycle()
     val activeTopic by viewModel.activeTopic.collectAsStateWithLifecycle()
     val selectedRole by viewModel.selectedRole.collectAsStateWithLifecycle()
     val selectedLab by viewModel.selectedLab.collectAsStateWithLifecycle()
@@ -267,6 +308,7 @@ private fun AuthenticatedNovaShell(
     val explainState by viewModel.explainState.collectAsStateWithLifecycle()
     val confusionState by viewModel.confusionState.collectAsStateWithLifecycle()
     val challengeState by viewModel.challengeState.collectAsStateWithLifecycle()
+    val examPrepState by viewModel.examPrepState.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val showWelcomeDialog by viewModel.showWelcomeDialog.collectAsStateWithLifecycle()
     val mentorCheckIn by viewModel.mentorCheckIn.collectAsStateWithLifecycle()
@@ -283,6 +325,19 @@ private fun AuthenticatedNovaShell(
     val debateLogicScore by advancedViewModel.debateLogicScore.collectAsStateWithLifecycle()
     val debateLoading by advancedViewModel.debateLoading.collectAsStateWithLifecycle()
     val debateError by advancedViewModel.debateError.collectAsStateWithLifecycle()
+    val codeSandboxState by advancedViewModel.codeSandboxState.collectAsStateWithLifecycle()
+    val scienceSimState by advancedViewModel.scienceSimState.collectAsStateWithLifecycle()
+
+    val peersState by communityViewModel.userDirectoryState.collectAsStateWithLifecycle()
+    val groupsState by communityViewModel.studyGroupsState.collectAsStateWithLifecycle()
+    val directChatsState by communityViewModel.directChatsState.collectAsStateWithLifecycle()
+    val liveChallengesState by communityViewModel.liveChallengesState.collectAsStateWithLifecycle()
+    val callRoomsState by communityViewModel.callRoomsState.collectAsStateWithLifecycle()
+    val announcementState by communityViewModel.announcementState.collectAsStateWithLifecycle()
+    val adminUsersState by communityViewModel.adminUsersState.collectAsStateWithLifecycle()
+    val activeMessagesState by communityViewModel.activeMessagesState.collectAsStateWithLifecycle()
+    val activeChallengeParticipants by communityViewModel.activeChallengeParticipants.collectAsStateWithLifecycle()
+    val isCreatingChallenge by communityViewModel.isCreatingChallenge.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val voiceAssistant = remember(context) { NovaVoiceAssistant(context.applicationContext) }
@@ -309,6 +364,11 @@ private fun AuthenticatedNovaShell(
             snackbarHostState.showSnackbar(msg)
         }
     }
+    LaunchedEffect(communityViewModel) {
+        communityViewModel.feedbackMessage.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
     LaunchedEffect(viewModel, voiceAssistant) {
         viewModel.speakRequests.collect { req ->
             voiceAssistant.speak(req.text, req.isArabic, req.utteranceId)
@@ -319,10 +379,16 @@ private fun AuthenticatedNovaShell(
             voiceAssistant.speak(req.text, req.isArabic, req.utteranceId)
         }
     }
+    LaunchedEffect(communityViewModel, voiceAssistant) {
+        communityViewModel.speakRequests.collect { req ->
+            voiceAssistant.speak(req.text, req.isArabic, req.utteranceId)
+        }
+    }
 
     var showExplainSheet by remember { mutableStateOf(false) }
     var showConfusionSheet by remember { mutableStateOf(false) }
     var challengeTarget by remember { mutableStateOf<Pair<NovaWorld, String>?>(null) }
+    var challengeScopeContext by remember { mutableStateOf<String?>(null) }
 
     val navigateToTopLevel: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -342,45 +408,52 @@ private fun AuthenticatedNovaShell(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
+        val isImmersiveSubRoute = currentRoute?.startsWith("live_call") == true ||
+            currentRoute?.startsWith("chat_room") == true
 
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                GlobalNovaHeader(
-                    strings = strings,
-                    activeWorld = selectedWorld,
-                    activeTopic = activeTopic,
-                    novaLiteEnabled = localPrefs.novaLiteMode,
-                    autoVoiceEnabled = localPrefs.novaAutoVoice,
-                    isSpeaking = isSpeaking,
-                    onToggleAutoVoiceOrStop = {
-                        if (isSpeaking) {
-                            voiceAssistant.stop()
-                        } else {
-                            viewModel.toggleAutoVoice(!localPrefs.novaAutoVoice)
+                if (!isImmersiveSubRoute) {
+                    GlobalNovaHeader(
+                        strings = strings,
+                        activeWorld = selectedWorld,
+                        activeTopic = activeTopic,
+                        novaLiteEnabled = localPrefs.novaLiteMode,
+                        autoVoiceEnabled = localPrefs.novaAutoVoice,
+                        isSpeaking = isSpeaking,
+                        onToggleAutoVoiceOrStop = {
+                            if (isSpeaking) {
+                                voiceAssistant.stop()
+                            } else {
+                                viewModel.toggleAutoVoice(!localPrefs.novaAutoVoice)
+                            }
+                        },
+                        onToggleLanguage = { viewModel.toggleLanguage(localPrefs.language) },
+                        onToggleNovaLite = { viewModel.toggleNovaLite(!localPrefs.novaLiteMode) },
+                        onOpenExplainItBack = {
+                            viewModel.resetExplainState()
+                            showExplainSheet = true
+                        },
+                        onOpenConfusionButton = {
+                            viewModel.resetConfusionState()
+                            showConfusionSheet = true
                         }
-                    },
-                    onToggleLanguage = { viewModel.toggleLanguage(localPrefs.language) },
-                    onToggleNovaLite = { viewModel.toggleNovaLite(!localPrefs.novaLiteMode) },
-                    onOpenExplainItBack = {
-                        viewModel.resetExplainState()
-                        showExplainSheet = true
-                    },
-                    onOpenConfusionButton = {
-                        viewModel.resetConfusionState()
-                        showConfusionSheet = true
-                    }
-                )
+                    )
+                }
             },
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && !isImmersiveSubRoute) {
                     NavigationBar {
                         TopLevelTab.entries.forEach { tab ->
                             val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
                                 currentRoute in listOf(ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
+                            val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
                             val selected = currentRoute == tab.route ||
-                                (tab == TopLevelTab.LEARN && isLearnSubRoute)
+                                (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
+                                (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
+                                (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateToTopLevel(tab.route) },
@@ -403,13 +476,16 @@ private fun AuthenticatedNovaShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (useRail && !isImmersiveSubRoute) {
                     NavigationRail(modifier = Modifier.fillMaxHeight()) {
                         TopLevelTab.entries.forEach { tab ->
                             val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
                                 currentRoute in listOf(ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
+                            val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
                             val selected = currentRoute == tab.route ||
-                                (tab == TopLevelTab.LEARN && isLearnSubRoute)
+                                (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
+                                (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
+                                (tab == TopLevelTab.PROFILE && currentRoute == ROUTE_ADMIN_DASHBOARD)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToTopLevel(tab.route) },
@@ -449,6 +525,13 @@ private fun AuthenticatedNovaShell(
                                 mentorCheckIn = mentorCheckIn,
                                 isRefreshingCheckIn = isRefreshingCheckIn,
                                 isSpeaking = isSpeaking,
+                                curriculaState = curriculaState,
+                                recordsState = recordsState,
+                                selectedAcademicYear = selectedAcademicYear,
+                                selectedGradeOrLevel = selectedGradeOrLevel,
+                                selectedSubject = selectedSubject,
+                                examPrepState = examPrepState,
+                                announcement = announcementState,
                                 onSpeakCheckIn = { checkIn ->
                                     if (isSpeaking) {
                                         voiceAssistant.stop()
@@ -473,6 +556,37 @@ private fun AuthenticatedNovaShell(
                                     }
                                 },
                                 onSelectWorld = { viewModel.selectWorld(it) },
+                                onSelectAcademicScope = { yr, gr, sub ->
+                                    viewModel.selectAcademicScope(yr, gr, sub, strings.isArabic)
+                                },
+                                onStudyCurriculumUnitWithNova = { mod ->
+                                    viewModel.selectCurriculumUnitForStudy(mod, strings.isArabic)
+                                    navigateToTopLevel(ROUTE_NOVA)
+                                },
+                                onStartCurriculumQuiz = { world, topic, scopeTxt ->
+                                    challengeScopeContext = scopeTxt
+                                    challengeTarget = world to topic
+                                    viewModel.startAdaptiveChallenge(world, topic, strings.isArabic, scopeTxt)
+                                },
+                                onSpeakText = { uttId, text ->
+                                    if (isSpeaking && speakingId == uttId) {
+                                        voiceAssistant.stop()
+                                    } else {
+                                        voiceAssistant.speak(text, strings.isArabic, uttId)
+                                    }
+                                },
+                                onGenerateExamPrep = { yr, gr, sub, book, syl ->
+                                    viewModel.generateCurriculumExamPrep(
+                                        world = selectedWorld,
+                                        academicYear = yr,
+                                        gradeOrLevel = gr,
+                                        subjectName = sub,
+                                        textbookTitle = book,
+                                        syllabusContent = syl,
+                                        isArabic = strings.isArabic
+                                    )
+                                },
+                                onDismissExamPrep = { viewModel.resetExamPrepState() },
                                 onOpenLesson = { lesson: LessonCatalogItem ->
                                     viewModel.setActiveContext(
                                         world = lesson.world,
@@ -485,6 +599,7 @@ private fun AuthenticatedNovaShell(
                                     viewModel.toggleLessonBookmark(lesson, existing, strings.isArabic)
                                 },
                                 onStartChallenge = { world, topic ->
+                                    challengeScopeContext = null
                                     challengeTarget = world to topic
                                     viewModel.startAdaptiveChallenge(world, topic, strings.isArabic)
                                 },
@@ -720,6 +835,14 @@ private fun AuthenticatedNovaShell(
                         }
 
                         composable(ROUTE_NOVA) {
+                            val lockedScopeBanner = if ((selectedWorld == NovaWorld.SCHOOL || selectedWorld == NovaWorld.UNIVERSITY) &&
+                                !selectedSubject.isNullOrBlank()
+                            ) {
+                                listOfNotNull(selectedAcademicYear, selectedGradeOrLevel, selectedSubject)
+                                    .joinToString(" • ")
+                            } else {
+                                null
+                            }
                             NovaCompanionScreen(
                                 strings = strings,
                                 selectedRole = selectedRole,
@@ -732,6 +855,7 @@ private fun AuthenticatedNovaShell(
                                 autoVoiceEnabled = localPrefs.novaAutoVoice,
                                 isSpeaking = isSpeaking,
                                 speakingMessageId = speakingId,
+                                lockedScopeLabel = lockedScopeBanner,
                                 onToggleAutoVoice = { viewModel.toggleAutoVoice(it) },
                                 onSpeakOrStopMessage = { msgId, text ->
                                     if (isSpeaking && speakingId == msgId) {
@@ -762,7 +886,34 @@ private fun AuthenticatedNovaShell(
                                 strings = strings,
                                 selectedLab = selectedLab,
                                 recordsState = recordsState,
+                                codeSandboxState = codeSandboxState,
+                                scienceSimState = scienceSimState,
                                 onSelectLab = { viewModel.selectLab(it) },
+                                onRunCodeSandbox = { lang, code, input ->
+                                    advancedViewModel.runCodeSandbox(
+                                        language = lang,
+                                        sourceCode = code,
+                                        customInput = input,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    )
+                                },
+                                onRunUniversalScience = { discipline, idea, params ->
+                                    advancedViewModel.runUniversalScience(
+                                        discipline = discipline,
+                                        experimentIdea = idea,
+                                        parameters = params,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    )
+                                },
+                                onSpeakLabText = { uttId, text ->
+                                    if (isSpeaking && speakingId == uttId) {
+                                        voiceAssistant.stop()
+                                    } else {
+                                        voiceAssistant.speak(text, strings.isArabic, uttId)
+                                    }
+                                },
                                 onSaveExperiment = { world, labType, title, summary, score ->
                                     viewModel.saveLabExperiment(world, labType, title, summary, score, strings.isArabic)
                                 }
@@ -770,11 +921,20 @@ private fun AuthenticatedNovaShell(
                         }
 
                         composable(ROUTE_COMMUNITY) {
+                            val myProfile = (profileState as? UiState.Success)?.data
+                            val myName = myProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+
                             CommunityScreen(
                                 strings = strings,
                                 currentUserId = uid,
                                 postsState = postsState,
                                 selectedWorld = selectedWorld,
+                                peersState = peersState,
+                                groupsState = groupsState,
+                                directChatsState = directChatsState,
+                                liveChallengesState = liveChallengesState,
+                                callRoomsState = callRoomsState,
+                                isCreatingChallenge = isCreatingChallenge,
                                 onCreatePost = { world, title, body ->
                                     viewModel.publishCommunityPost(world, title, body, strings.isArabic)
                                 },
@@ -783,7 +943,187 @@ private fun AuthenticatedNovaShell(
                                 },
                                 onDeletePost = { postId ->
                                     viewModel.deleteCommunityPost(postId)
+                                },
+                                onCreateGroup = { name, desc, world, isPublic, memberIds ->
+                                    communityViewModel.createGroup(
+                                        name = name,
+                                        description = desc,
+                                        world = world,
+                                        isPublic = isPublic,
+                                        creatorName = myName,
+                                        initialMembers = memberIds,
+                                        isArabic = strings.isArabic
+                                    ) { groupId, grpTitle ->
+                                        navController.navigate("chat_room/true/$groupId/${Uri.encode(grpTitle)}")
+                                    }
+                                },
+                                onJoinAndOpenGroup = { grp ->
+                                    communityViewModel.joinGroup(grp, strings.isArabic) {
+                                        navController.navigate("chat_room/true/${grp.id}/${Uri.encode(grp.name)}")
+                                    }
+                                },
+                                onOpenDirectChatWithPeer = { peer ->
+                                    communityViewModel.openDirectChat(myName, peer, strings.isArabic) { chatId, peerTitle ->
+                                        navController.navigate("chat_room/false/$chatId/${Uri.encode(peerTitle)}")
+                                    }
+                                },
+                                onOpenExistingDirectChat = { thread, peerTitle ->
+                                    navController.navigate("chat_room/false/${thread.id}/${Uri.encode(peerTitle)}")
+                                },
+                                onCreateLiveChallenge = { title, topic, world ->
+                                    communityViewModel.createLiveChallenge(
+                                        title = title,
+                                        topic = topic,
+                                        world = world,
+                                        hostName = myName,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    ) { cid ->
+                                        navController.navigate("live_challenge/$cid")
+                                    }
+                                },
+                                onOpenLiveChallenge = { room ->
+                                    navController.navigate("live_challenge/${room.id}")
+                                },
+                                onJoinCallRoom = { callRoom ->
+                                    navController.navigate("live_call/${callRoom.id}")
                                 }
+                            )
+                        }
+
+                        composable(
+                            route = ROUTE_CHAT_ROOM,
+                            arguments = listOf(
+                                navArgument("isGroup") { type = NavType.BoolType },
+                                navArgument("targetId") { type = NavType.StringType },
+                                navArgument("title") { type = NavType.StringType }
+                            )
+                        ) { backStackEntry ->
+                            val isGroup = backStackEntry.arguments?.getBoolean("isGroup") ?: true
+                            val targetId = backStackEntry.arguments?.getString("targetId").orEmpty()
+                            val roomTitle = Uri.decode(backStackEntry.arguments?.getString("title").orEmpty())
+                            val myProfile = (profileState as? UiState.Success)?.data
+                            val myName = myProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+                            val myAvatar = myProfile?.avatarBase64
+
+                            LaunchedEffect(isGroup, targetId) {
+                                if (targetId.isNotBlank()) {
+                                    communityViewModel.observeChatMessages(isGroup, targetId)
+                                }
+                            }
+
+                            val memberIds = if (isGroup) {
+                                (groupsState as? UiState.Success)?.data?.firstOrNull { it.id == targetId }?.memberIds.orEmpty()
+                            } else {
+                                (directChatsState as? UiState.Success)?.data?.firstOrNull { it.id == targetId }?.participantIds.orEmpty()
+                            }
+                            val activeCallForRoom = (callRoomsState as? UiState.Success)?.data
+                                ?.firstOrNull { it.targetId == targetId && it.status != "ENDED" }
+
+                            WhatsAppChatRoomScreen(
+                                isArabic = strings.isArabic,
+                                isGroup = isGroup,
+                                targetId = targetId,
+                                roomTitle = roomTitle,
+                                currentUserId = uid,
+                                messagesState = activeMessagesState,
+                                activeCallForRoom = activeCallForRoom,
+                                onBack = { navController.popBackStack() },
+                                onSendText = { txt ->
+                                    communityViewModel.sendTextMessage(isGroup, targetId, myName, myAvatar, txt, strings.isArabic)
+                                },
+                                onSendVoiceNote = { dur, b64 ->
+                                    communityViewModel.sendVoiceNoteMessage(isGroup, targetId, myName, myAvatar, dur, b64, strings.isArabic)
+                                },
+                                onStartAudioCall = {
+                                    communityViewModel.startCall(
+                                        hostName = myName,
+                                        senderAvatar = myAvatar,
+                                        isGroup = isGroup,
+                                        targetId = targetId,
+                                        targetName = roomTitle,
+                                        callType = "AUDIO",
+                                        memberIds = memberIds,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    ) { roomId ->
+                                        navController.navigate("live_call/$roomId")
+                                    }
+                                },
+                                onStartVideoCall = {
+                                    communityViewModel.startCall(
+                                        hostName = myName,
+                                        senderAvatar = myAvatar,
+                                        isGroup = isGroup,
+                                        targetId = targetId,
+                                        targetName = roomTitle,
+                                        callType = "VIDEO",
+                                        memberIds = memberIds,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    ) { roomId ->
+                                        navController.navigate("live_call/$roomId")
+                                    }
+                                },
+                                onJoinActiveCall = { callRoom ->
+                                    navController.navigate("live_call/${callRoom.id}")
+                                },
+                                onOpenChallenge = { cid ->
+                                    navController.navigate("live_challenge/$cid")
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ROUTE_LIVE_CALL,
+                            arguments = listOf(navArgument("roomId") { type = NavType.StringType })
+                        ) { backStackEntry ->
+                            val roomId = backStackEntry.arguments?.getString("roomId").orEmpty()
+                            val room = (callRoomsState as? UiState.Success)?.data?.firstOrNull { it.id == roomId }
+                            val peers = (peersState as? UiState.Success)?.data.orEmpty()
+                            LiveCallScreen(
+                                isArabic = strings.isArabic,
+                                room = room,
+                                currentUserId = uid,
+                                peers = peers,
+                                onJoinCall = { communityViewModel.joinCall(it) },
+                                onLeaveOrEndCall = { communityViewModel.leaveOrEndCall(it) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = ROUTE_LIVE_CHALLENGE,
+                            arguments = listOf(navArgument("challengeId") { type = NavType.StringType })
+                        ) { backStackEntry ->
+                            val challengeId = backStackEntry.arguments?.getString("challengeId").orEmpty()
+                            val challenge = (liveChallengesState as? UiState.Success)?.data?.firstOrNull { it.id == challengeId }
+                            val myProfile = (profileState as? UiState.Success)?.data
+                            val myName = myProfile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+
+                            LaunchedEffect(challengeId) {
+                                if (challengeId.isNotBlank()) {
+                                    communityViewModel.observeChallengeParticipants(challengeId)
+                                }
+                            }
+
+                            LiveChallengeArenaScreen(
+                                isArabic = strings.isArabic,
+                                challenge = challenge,
+                                participantsState = activeChallengeParticipants,
+                                currentUserId = uid,
+                                onSubmitProgress = { scorePct, answeredCount, finished ->
+                                    communityViewModel.submitChallengeScore(
+                                        challengeId = challengeId,
+                                        displayName = myName,
+                                        scorePercent = scorePct,
+                                        answeredCount = answeredCount,
+                                        finished = finished,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    )
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -792,6 +1132,12 @@ private fun AuthenticatedNovaShell(
                                 strings = strings,
                                 profileState = profileState,
                                 isSaving = isSavingProfile,
+                                isAdmin = isAdmin,
+                                onOpenAdminDashboard = {
+                                    if (isAdmin) {
+                                        navController.navigate(ROUTE_ADMIN_DASHBOARD)
+                                    }
+                                },
                                 onUpdateAvatarOnly = { base64 ->
                                     viewModel.updateAvatarPhoto(base64, strings.isArabic)
                                 },
@@ -817,6 +1163,44 @@ private fun AuthenticatedNovaShell(
                                     )
                                 },
                                 onSignOut = onSignOut
+                            )
+                        }
+
+                        composable(ROUTE_ADMIN_DASHBOARD) {
+                            AdminDashboardScreen(
+                                isArabic = strings.isArabic,
+                                isAdmin = isAdmin,
+                                adminUsersState = adminUsersState,
+                                groupsState = groupsState,
+                                challengesState = liveChallengesState,
+                                postsState = postsState,
+                                curriculaState = curriculaState,
+                                announcement = announcementState,
+                                onAwardXp = { targetUid, bonus ->
+                                    communityViewModel.adminAwardXp(targetUid, bonus, strings.isArabic)
+                                },
+                                onSaveAnnouncement = { msgAr, msgEn, active ->
+                                    communityViewModel.adminSaveAnnouncement(msgAr, msgEn, active, strings.isArabic)
+                                },
+                                onDeletePost = { postId ->
+                                    communityViewModel.adminDeletePost(postId, strings.isArabic)
+                                },
+                                onDeleteGroup = { grpId ->
+                                    communityViewModel.adminDeleteGroup(grpId, strings.isArabic)
+                                },
+                                onDeleteChallenge = { chalId ->
+                                    communityViewModel.adminDeleteChallenge(chalId, strings.isArabic)
+                                },
+                                onSaveCurriculum = { mod ->
+                                    communityViewModel.adminUpsertCurriculum(mod, strings.isArabic)
+                                },
+                                onDeleteCurriculum = { curId ->
+                                    communityViewModel.adminDeleteCurriculum(curId, strings.isArabic)
+                                },
+                                onSeedStarterCurricula = {
+                                    communityViewModel.adminSeedStarterCurricula(strings.isArabic)
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
                     }
@@ -862,10 +1246,11 @@ private fun AuthenticatedNovaShell(
             state = challengeState,
             onDismiss = {
                 challengeTarget = null
+                challengeScopeContext = null
                 viewModel.resetChallengeState()
             },
             onRetry = {
-                viewModel.startAdaptiveChallenge(world, topic, strings.isArabic)
+                viewModel.startAdaptiveChallenge(world, topic, strings.isArabic, challengeScopeContext)
             },
             onCompleteChallenge = { scorePct ->
                 viewModel.recordChallengeResult(world, topic, scorePct, strings.isArabic)

@@ -65,3 +65,38 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         Log.e(TAG, "Failed to initialize Firebase App Check", e)
     }
 }
+
+fun readAppCheckDebugSecret(context: Context): String? {
+    return try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val prefs = context.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
+        prefs.getString(DEBUG_SECRET_KEY, null)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun triggerAppCheckDebugTokenLookup(context: Context, onResult: (secretUuid: String?, error: String?) -> Unit) {
+    try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        FirebaseAppCheck.getInstance().getAppCheckToken(false)
+            .addOnCompleteListener { task ->
+                val secret = readAppCheckDebugSecret(context)
+                if (secret != null) {
+                    onResult(secret, if (task.isSuccessful) null else task.exception?.localizedMessage)
+                } else {
+                    onResult(null, task.exception?.localizedMessage)
+                }
+            }
+    } catch (e: Exception) {
+        onResult(readAppCheckDebugSecret(context), e.localizedMessage)
+    }
+}

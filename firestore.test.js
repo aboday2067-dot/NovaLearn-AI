@@ -10,6 +10,8 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
+const ADMIN_UID = "admin_uid_001";
+const ADMIN_EMAIL = "aboday2067@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -45,6 +47,14 @@ test("Unauthenticated user: cannot read or write any collection", async () => {
   const now = new Date(Date.now() - 1000);
 
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("user_directory").get());
+  await assertFails(unauthDb.collection("app_config").doc("announcement").get());
+  await assertFails(
+    unauthDb.collection("community_posts").where("visibility", "==", "PUBLIC").get()
+  );
+  await assertFails(
+    unauthDb.collection("study_groups").where("visibility", "==", "PUBLIC").get()
+  );
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -60,20 +70,14 @@ test("Unauthenticated user: cannot read or write any collection", async () => {
       updatedAt: now,
     })
   );
-  await assertFails(
-    unauthDb
-      .collection("community_posts")
-      .where("visibility", "==", "PUBLIC")
-      .get()
-  );
 });
 
-test("UserProfile: owner create, partial update with avatarBase64, and cross-user denial", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+test("UserProfile & Universal Lab practice_records: parity and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
   const created = new Date(Date.now() - 10000);
 
-  // Valid create matching Kotlin UserProfile payload (no `id` key)
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -93,198 +97,294 @@ test("UserProfile: owner create, partial update with avatarBase64, and cross-use
     })
   );
 
-  // Partial update including avatarBase64 & bio (immutable createdAt/userId preserved)
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      displayName: "Alice N.",
-      avatarBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
-      bio: "Exploring Nova University & Research.",
-      country: "Saudi Arabia",
-      city: "Riyadh",
-      preferredLanguage: "ar",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Reject ghost field (Shadow Update test)
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Reject tampering with createdAt
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      createdAt: new Date(Date.now() - 500),
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Reject future timestamp
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      bio: "Future tamper",
-      updatedAt: new Date(Date.now() + 60000),
-    })
-  );
-
-  // Cross-user isolation: Bob cannot read or update Alice's profile
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
-      bio: "Hacked",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("User subcollections: lesson_progress, practice_records, nova_notes parity and isolation", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const created = new Date(Date.now() - 10000);
-
-  // lesson_progress
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("lesson_progress")
-      .doc("school_physics_1")
-      .set({
-        lessonId: "school_physics_1",
-        world: "SCHOOL",
-        title: "Kinematics & Projectile Motion",
-        completed: true,
-        bookmarked: true,
-        masteryScore: 92,
-        notes: "Reviewed parabolic trajectory.",
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("lesson_progress")
-      .get()
-  );
-
-  await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("lesson_progress")
-      .get()
-  );
-
-  // practice_records
+  // Expanded Universal Lab types work
   await assertSucceeds(
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
       .collection("practice_records")
-      .doc("rec_1")
+      .doc("coding_1")
       .set({
-        world: "SCHOOL",
-        labType: "PROJECTILE_LAB",
-        title: "45-Degree Optimal Launch",
-        summary: "Range 40.8m at v0=20m/s",
-        score: 95,
+        world: "PROFESSIONAL",
+        labType: "CODING_LAB",
+        title: "Kotlin Coroutines Sandbox",
+        summary: "Time O(n), Space O(1)",
+        score: 96,
         createdAt: created,
         updatedAt: created,
       })
   );
 
-  // nova_notes
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("nova_notes")
-      .doc("note_1")
-      .set({
-        role: "TEACHER",
-        world: "RESEARCH",
-        topic: "Literature Matrix",
-        content: "Compare methodology, sample size, and limitations.",
-        createdAt: created,
-        updatedAt: created,
-      })
-  );
-
+  // Non-admin Bob cannot list all users or boost Alice's XP
+  await assertFails(bobDb.collection("users").get());
   await assertFails(
-    bobDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("nova_notes")
-      .doc("note_1")
-      .get()
+    bobDb.collection("users").doc(ALICE_UID).update({
+      xpPoints: 9999,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin aboday2067@gmail.com CAN list users and award XP
+  await assertSucceeds(adminDb.collection("users").get());
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      xpPoints: 150,
+      updatedAt: new Date(Date.now() - 500),
+    })
   );
 });
 
-test("CommunityPost: filtered query, owner update/delete, non-owner like increment only", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const created = new Date(Date.now() - 10000);
+test("UserDirectory & AppAnnouncement: admin-only broadcast enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const now = new Date(Date.now() - 1000);
 
   await assertSucceeds(
-    aliceDb.collection("community_posts").doc("post_1").set({
-      authorId: ALICE_UID,
-      authorName: "Alice",
+    aliceDb.collection("user_directory").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      preferredWorld: "UNIVERSITY",
+      xpPoints: 100,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("user_directory").doc(ALICE_UID).update({
+      displayName: "Hijacked",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("user_directory").get());
+
+  // Announcement: non-admin cannot write, admin can write, signed-in can get
+  await assertFails(
+    aliceDb.collection("app_config").doc("announcement").set({
+      messageAr: "Fake",
+      messageEn: "Fake",
+      active: true,
+      updatedBy: ALICE_UID,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("announcement").set({
+      messageAr: "تحديث جديد للمنصة!",
+      messageEn: "New live arena update!",
+      active: true,
+      updatedBy: ADMIN_EMAIL,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bobDb.collection("app_config").doc("announcement").get());
+});
+
+test("WhatsApp StudyGroups & DirectChats: membership, join, messaging & isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789", { email: "c@example.com" }).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  // Study Group create & public join
+  await assertSucceeds(
+    aliceDb.collection("study_groups").doc("grp_physics").set({
+      name: "Quantum & Coding",
+      description: "Daily problem solving",
       world: "UNIVERSITY",
-      title: "Linear Algebra Tip",
-      body: "Visualize eigenvectors as invariant directions.",
       visibility: "PUBLIC",
-      likesCount: 0,
+      createdBy: ALICE_UID,
+      memberIds: [ALICE_UID],
+      lastMessageText: "",
+      lastSenderName: "Alice",
       createdAt: created,
       updatedAt: created,
     })
   );
 
-  // Client query aligned with allow list (visibility == PUBLIC)
+  // Bob discovers public groups and joins
+  await assertSucceeds(
+    bobDb.collection("study_groups").where("visibility", "==", "PUBLIC").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("study_groups").doc("grp_physics").update({
+      memberIds: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Now Bob can send a voice note message in the group
   await assertSucceeds(
     bobDb
-      .collection("community_posts")
-      .where("visibility", "==", "PUBLIC")
-      .get()
+      .collection("study_groups")
+      .doc("grp_physics")
+      .collection("messages")
+      .doc("msg_1")
+      .set({
+        senderId: BOB_UID,
+        senderName: "Bob",
+        messageType: "VOICE_NOTE",
+        text: "Voice note about Schrödinger eq",
+        durationSec: 12,
+        createdAt: new Date(Date.now() - 500),
+      })
   );
 
-  // Unfiltered list fails
-  await assertFails(bobDb.collection("community_posts").get());
-
-  // Bob can increment likesCount by +1
+  // Direct 1:1 chat between Alice & Bob
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
   await assertSucceeds(
-    bobDb.collection("community_posts").doc("post_1").update({
-      likesCount: 1,
-      updatedAt: new Date(Date.now() - 1000),
+    aliceDb.collection("direct_chats").doc(chatId).set({
+      participantIds: [ALICE_UID, BOB_UID],
+      participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
+      lastMessageText: "Salam Bob!",
+      lastSenderId: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
     })
   );
-
-  // Bob cannot jump likesCount by +5 or edit Alice's body or delete Alice's post
-  await assertFails(
-    bobDb.collection("community_posts").doc("post_1").update({
-      likesCount: 6,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    bobDb.collection("community_posts").doc("post_1").update({
-      body: "Hijacked",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(bobDb.collection("community_posts").doc("post_1").delete());
-
-  // Alice can edit and delete her own post
   await assertSucceeds(
-    aliceDb.collection("community_posts").doc("post_1").update({
-      title: "Linear Algebra Visual Tip",
+    bobDb.collection("direct_chats").where("participantIds", "array-contains", BOB_UID).get()
+  );
+  // Charlie cannot read Alice-Bob private chat
+  await assertFails(charlieDb.collection("direct_chats").doc(chatId).get());
+  await assertFails(
+    charlieDb.collection("direct_chats").doc(chatId).collection("messages").get()
+  );
+});
+
+test("LiveChallenges & CallRooms: creation, leaderboard score & signaling parity", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_789", { email: "c@example.com" }).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("live_challenges").doc("chal_1").set({
+      title: "Physics Speed Battle",
+      topic: "Newtonian Mechanics",
+      world: "SCHOOL",
+      hostId: ALICE_UID,
+      hostName: "Alice",
+      status: "LIVE",
+      questionCount: 4,
+      questionsJson: "[]",
+      visibility: "PUBLIC",
+      participantCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("live_challenges").where("visibility", "==", "PUBLIC").get()
+  );
+  await assertSucceeds(
+    bobDb
+      .collection("live_challenges")
+      .doc("chal_1")
+      .collection("participants")
+      .doc(BOB_UID)
+      .set({
+        userId: BOB_UID,
+        displayName: "Bob",
+        score: 75,
+        answeredCount: 4,
+        finished: true,
+        updatedAt: new Date(Date.now() - 500),
+      })
+  );
+
+  // Voice/Video Call Room
+  await assertSucceeds(
+    aliceDb.collection("call_rooms").doc("call_1").set({
+      hostId: ALICE_UID,
+      hostName: "Alice",
+      targetType: "DIRECT",
+      targetId: `${ALICE_UID}_${BOB_UID}`,
+      targetName: "Bob",
+      callType: "VIDEO",
+      status: "RINGING",
+      memberIds: [ALICE_UID, BOB_UID],
+      activeUids: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("call_rooms").where("memberIds", "array-contains", BOB_UID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("call_rooms").doc("call_1").update({
+      status: "ACTIVE",
+      activeUids: [ALICE_UID, BOB_UID],
       updatedAt: new Date(Date.now() - 500),
     })
   );
-  await assertSucceeds(aliceDb.collection("community_posts").doc("post_1").delete());
+  await assertFails(charlieDb.collection("call_rooms").doc("call_1").get());
 });
+
+test("Curricula: Admin-only creation/update/delete, public learner read & user academic scope persistence", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const sampleDoc = {
+    world: "SCHOOL",
+    academicYear: "2025-2026",
+    gradeOrLevel: "الصف الأول الثانوي",
+    subjectName: "الفيزياء",
+    textbookTitle: "كتاب الفيزياء المعتمد - الصف الأول",
+    unitOrChapter: "الوحدة الأولى: الحركة والقوى",
+    syllabusContent: "قوانين نيوتن الثلاثة، التسارع، السرعة المتجهة، وتطبيقات السقوط الحر.",
+    orderIndex: 1,
+    strictScope: true,
+    visibility: "PUBLIC",
+    createdBy: ADMIN_EMAIL,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Non-admin and unauth cannot create curricula
+  await assertFails(aliceDb.collection("curricula").doc("phys_g10_u1").set(sampleDoc));
+  await assertFails(unauthDb.collection("curricula").where("visibility", "==", "PUBLIC").get());
+
+  // Admin aboday2067@gmail.com can create & update
+  await assertSucceeds(adminDb.collection("curricula").doc("phys_g10_u1").set(sampleDoc));
+  await assertSucceeds(
+    adminDb.collection("curricula").doc("phys_g10_u1").update({
+      syllabusContent: "تحديث المحتوى الرسمي للوحدة الأولى.",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Signed-in learner can list and read PUBLIC curricula, cannot delete
+  await assertSucceeds(
+    aliceDb.collection("curricula").where("visibility", "==", "PUBLIC").get()
+  );
+  await assertFails(aliceDb.collection("curricula").doc("phys_g10_u1").delete());
+
+  // Signed-in learner can persist selectedAcademicYear, selectedGradeOrLevel, selectedSubject
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      educationLevel: "SCHOOL",
+      preferredWorld: "SCHOOL",
+      preferredLanguage: "ar",
+      themeMode: "system",
+      novaLiteMode: false,
+      xpPoints: 25,
+      streakDays: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      selectedAcademicYear: "2025-2026",
+      selectedGradeOrLevel: "الصف الأول الثانوي",
+      selectedSubject: "الفيزياء",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+

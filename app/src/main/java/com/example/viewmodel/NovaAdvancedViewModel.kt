@@ -8,11 +8,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.BitmapDownsampler
 import com.example.data.NovaAdvancedAiService
 import com.example.data.NovaFirestoreRepository
+import com.example.data.NovaUniversalLabAiService
+import com.example.model.CodeSandboxResult
 import com.example.model.DebateMessage
 import com.example.model.LabType
 import com.example.model.NovaWorld
+import com.example.model.ProgrammingLanguage
 import com.example.model.TeachMessage
 import com.example.model.UiState
+import com.example.model.UniversalScienceResult
 import com.example.model.VisualLensAnalysis
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +28,8 @@ import kotlinx.coroutines.launch
 
 class NovaAdvancedViewModel(
     private val repository: NovaFirestoreRepository,
-    private val advancedAi: NovaAdvancedAiService
+    private val advancedAi: NovaAdvancedAiService,
+    private val universalLabAi: NovaUniversalLabAiService = NovaUniversalLabAiService()
 ) : ViewModel() {
 
     private val _feedbackMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -361,6 +366,69 @@ class NovaAdvancedViewModel(
                     "Sharp debate! Your logical rigor scored $score percent and the synthesis is saved."
                 }
                 _speakRequests.tryEmit(SpeakRequest(msg, isArabic, "debate_saved_${System.currentTimeMillis()}"))
+            }
+        }
+    }
+
+    // --- 5. Universal Realistic Programming & Science Lab ---
+    private val _codeSandboxState = MutableStateFlow<UiState<CodeSandboxResult>>(UiState.Idle)
+    val codeSandboxState: StateFlow<UiState<CodeSandboxResult>> = _codeSandboxState.asStateFlow()
+
+    private val _scienceSimState = MutableStateFlow<UiState<UniversalScienceResult>>(UiState.Idle)
+    val scienceSimState: StateFlow<UiState<UniversalScienceResult>> = _scienceSimState.asStateFlow()
+
+    fun runCodeSandbox(
+        language: ProgrammingLanguage,
+        sourceCode: String,
+        customInput: String,
+        isArabic: Boolean,
+        autoVoice: Boolean
+    ) {
+        if (sourceCode.isBlank()) return
+        _codeSandboxState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val result = universalLabAi.runCodeSandbox(language, sourceCode, customInput, isArabic)
+                _codeSandboxState.value = UiState.Success(result)
+                repository.awardXp(10L)
+                if (autoVoice) {
+                    val spoken = if (isArabic) {
+                        "نتيجة تنفيذ كود ${result.language}: ${result.simulatedOutput.take(180)}. التعقيد الزمني ${result.timeComplexity}. ${result.bugsOrImprovements}"
+                    } else {
+                        "${result.language} execution complete. Output: ${result.simulatedOutput.take(180)}. Complexity ${result.timeComplexity}. ${result.bugsOrImprovements}"
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "code_run_${System.currentTimeMillis()}"))
+                }
+            } catch (e: Exception) {
+                _codeSandboxState.value = UiState.Error(NovaAdvancedAiService.mapFriendlyError(e, isArabic))
+            }
+        }
+    }
+
+    fun runUniversalScience(
+        discipline: String,
+        experimentIdea: String,
+        parameters: String,
+        isArabic: Boolean,
+        autoVoice: Boolean
+    ) {
+        if (experimentIdea.isBlank()) return
+        _scienceSimState.value = UiState.Loading
+        viewModelScope.launch {
+            try {
+                val result = universalLabAi.runUniversalScienceExperiment(discipline, experimentIdea, parameters, isArabic)
+                _scienceSimState.value = UiState.Success(result)
+                repository.awardXp(10L)
+                if (autoVoice) {
+                    val spoken = if (isArabic) {
+                        "تجربة ${result.experimentTitle} في ${result.discipline}: النتيجة المحسوبة هي ${result.calculatedOutcome}. ${result.realWorldInsight}"
+                    } else {
+                        "Simulation for ${result.experimentTitle} in ${result.discipline}: outcome is ${result.calculatedOutcome}. ${result.realWorldInsight}"
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "sci_run_${System.currentTimeMillis()}"))
+                }
+            } catch (e: Exception) {
+                _scienceSimState.value = UiState.Error(NovaAdvancedAiService.mapFriendlyError(e, isArabic))
             }
         }
     }

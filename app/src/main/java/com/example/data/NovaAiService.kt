@@ -3,6 +3,7 @@ package com.example.data
 import android.util.Log
 import com.example.model.ChallengeQuestion
 import com.example.model.ConfusionHelp
+import com.example.model.CurriculumExamPrep
 import com.example.model.ExplainEvaluation
 import com.example.model.LabType
 import com.example.model.LearnerFollowUpContext
@@ -122,6 +123,26 @@ class NovaAiService {
         )
     }
 
+    private val examPrepSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string("Revision title matching the exact grade and subject"),
+            "keyFormulasOrConcepts" to Schema.array(Schema.string(), "4-6 crisp takeaways/formulas strictly from the syllabus"),
+            "qaQuestions" to Schema.array(Schema.string(), "3 exam-style short questions"),
+            "qaAnswers" to Schema.array(Schema.string(), "3 matching model answers strictly within syllabus"),
+            "examTip" to Schema.string("Actionable exam readiness tip")
+        )
+    )
+
+    private val examPrepModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = examPrepSchema
+            }
+        )
+    }
+
     private fun buildSystemGuidance(
         role: NovaRole,
         world: NovaWorld,
@@ -163,6 +184,29 @@ class NovaAiService {
             "Learner Name: $learnerName"
         }
 
+        val curriculumContract = if (followUp != null && (followUp.strictCurriculumLock || !followUp.subjectName.isNullOrBlank())) {
+            val unitsText = followUp.curriculumUnitTitles.joinToString(" | ").ifBlank { topic }
+            """
+            ============================================================
+            STRICT CURRICULUM BOUNDARY CONTRACT (MUST OBEY 100%):
+            Selected Stage: ${world.titleEn} (${world.titleAr})
+            Academic Year: ${followUp.academicYear ?: "Current Year"}
+            Grade / Semester: ${followUp.gradeOrLevel ?: "Selected Grade"}
+            Subject: ${followUp.subjectName ?: topic}
+            Official Textbook / Reference: ${followUp.textbookTitle ?: "Approved Curriculum"}
+            Units in Scope: $unitsText
+            Stored Syllabus Content:
+            ${followUp.syllabusExcerpt?.take(2500) ?: "Follow strictly the grade/semester and subject listed above."}
+            RULES:
+            1. NEVER introduce topics, formulas, or material outside this Academic Year, Grade/Semester, Subject, and stored Textbook syllabus.
+            2. Track and follow up with the learner unit-by-unit inside this exact syllabus.
+            3. If the learner asks something from a higher grade or an unrelated curriculum, kindly explain that it is outside their selected [${followUp.gradeOrLevel ?: ""} - ${followUp.subjectName ?: ""}] syllabus and guide them right back to their approved units.
+            ============================================================
+            """.trimIndent()
+        } else {
+            ""
+        }
+
         return """
             You are Nova (نوفا), both a dedicated personal teacher AND a supportive study friend in NovaLearn AI ("Ignite Your Potential.").
             Always engage warmly: share ideas, answer clearly, follow up on the learner's lessons and scores below, and offer quick mini-quizzes when helpful.
@@ -170,6 +214,7 @@ class NovaAiService {
             Current Focus Topic: $topic.
             Learner Goals: $goals. Interests: $interests.
             $progressBlock
+            $curriculumContract
             $roleInstruction
             $langInstruction
             $liteInstruction
@@ -296,11 +341,16 @@ class NovaAiService {
     suspend fun generateAdaptiveChallenge(
         world: NovaWorld,
         topic: String,
-        isArabic: Boolean
+        isArabic: Boolean,
+        curriculumScopeContext: String? = null
     ): List<ChallengeQuestion> {
         val langNote = if (isArabic) "Write all questions, options, and explanations in clear Arabic." else "Write all questions, options, and explanations in English."
+        val scopeRule = if (!curriculumScopeContext.isNullOrBlank()) {
+            "\nSTRICT CURRICULUM SCOPE (MUST NOT GO OUTSIDE THIS SYLLABUS):\n$curriculumScopeContext\nGenerate all 4 questions strictly from the textbook, grade/semester, and syllabus above."
+        } else ""
         val prompt = """
             Generate a 4-question progressive conceptual challenge for ${world.titleEn} focused on "$topic".
+            $scopeRule
             $langNote
             Ensure every question has exactly 4 options and correctIndex is 0, 1, 2, or 3.
         """.trimIndent()
@@ -324,6 +374,45 @@ class NovaAiService {
         }
     }
 
+    suspend fun generateCurriculumExamPrep(
+        world: NovaWorld,
+        academicYear: String,
+        gradeOrLevel: String,
+        subjectName: String,
+        textbookTitle: String,
+        syllabusContent: String,
+        isArabic: Boolean
+    ): CurriculumExamPrep {
+        val langNote = if (isArabic) "All JSON text fields MUST be in clear Arabic." else "All JSON text fields MUST be in clear English."
+        val prompt = """
+            Prepare a focused Exam Revision Pack strictly inside this curriculum:
+            Stage: ${world.titleEn} | Year: $academicYear | Grade/Semester: $gradeOrLevel
+            Subject: $subjectName | Textbook: $textbookTitle
+            Syllabus: ${syllabusContent.take(3000)}
+            Do NOT include any concepts outside this syllabus.
+            $langNote
+        """.trimIndent()
+        val response = withTimeout(AI_TIMEOUT_MS) {
+            examPrepModel.generateContent(prompt)
+        }
+        val json = JSONObject(response.text ?: throw IllegalStateException("Empty exam prep from Nova."))
+        val conceptsArr = json.optJSONArray("keyFormulasOrConcepts")
+        val qArr = json.optJSONArray("qaQuestions")
+        val aArr = json.optJSONArray("qaAnswers")
+        val pairs = buildList {
+            val count = minOf(qArr?.length() ?: 0, aArr?.length() ?: 0)
+            for (i in 0 until count) {
+                add(qArr!!.getString(i) to aArr!!.getString(i))
+            }
+        }
+        return CurriculumExamPrep(
+            title = json.optString("title", subjectName),
+            keyFormulasOrConcepts = (0 until (conceptsArr?.length() ?: 0)).map { conceptsArr!!.getString(it) },
+            rapidQaPairs = pairs,
+            examTip = json.optString("examTip", "")
+        )
+    }
+
     suspend fun generateMentorCheckIn(
         followUp: LearnerFollowUpContext,
         world: NovaWorld,
@@ -334,15 +423,21 @@ class NovaAiService {
         } else {
             "All JSON text fields MUST be in warm, encouraging English suitable for speaking aloud."
         }
+        val curriculumLine = if (!followUp.subjectName.isNullOrBlank()) {
+            "Locked Curriculum: Year ${followUp.academicYear.orEmpty()} | ${followUp.gradeOrLevel.orEmpty()} | Subject: ${followUp.subjectName} | Book: ${followUp.textbookTitle.orEmpty()} | Units: ${followUp.curriculumUnitTitles.joinToString(", ")}. Stay strictly inside this selection!"
+        } else {
+            "No specific curriculum locked yet."
+        }
         val prompt = """
             You are Nova, a warm personal teacher and close study friend greeting ${followUp.learnerName}.
             World: ${world.titleEn}.
+            $curriculumLine
             Progress: ${followUp.completedCount}/${followUp.totalLessons} lessons completed (${followUp.completedLessonTitles.joinToString(", ").ifBlank { "starting fresh" }}).
             Next Lesson: ${followUp.nextLessonTitle ?: "All current lessons completed"}.
             Recent practice: ${followUp.recentPracticeSummary}.
             Topics needing review: ${followUp.needsReviewTopics.joinToString(", ").ifBlank { "none" }}.
             $langNote
-            Generate a personalized greetingMessage, a concise lessonFollowUpTip, a curious friendlyPrompt inviting them to share ideas or take a quick quiz, and a suggestedStarter prompt.
+            Generate a personalized greetingMessage, a concise lessonFollowUpTip referencing their exact grade/subject/book if locked, a curious friendlyPrompt inviting them to share ideas or take a quick quiz, and a suggestedStarter prompt.
         """.trimIndent()
 
         val response = withTimeout(AI_TIMEOUT_MS) {
@@ -408,11 +503,18 @@ class NovaAiService {
         fun mapFriendlyError(e: Throwable, isArabic: Boolean): String {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             Log.e(TAG, "Nova AI request failed", e)
-            return when (e) {
-                is TimeoutCancellationException ->
+            val msg = e.localizedMessage.orEmpty()
+            return when {
+                e is TimeoutCancellationException ->
                     if (isArabic) "انتهت مهلة استجابة نوفا (60 ثانية). يرجى المحاولة مرة أخرى."
                     else "Nova timed out after 60 seconds. Please try again."
-                else -> e.localizedMessage ?: (if (isArabic) "تعذر الاتصال بنوفا حالياً." else "Unable to reach Nova right now.")
+                msg.contains("App Check", ignoreCase = true) ->
+                    if (isArabic) {
+                        "رمز Firebase App Check غير مسجل لهذا الهاتف (نسخة Debug). افتح الملف الشخصي ← لوحة الإدارة لنسخ رمز التطوير (Debug Token) وإضافته في Firebase Console."
+                    } else {
+                        "Firebase App Check token isn't registered for this debug phone build. Open Profile -> Admin Dashboard to copy this device's Debug Token and register it in Firebase Console."
+                    }
+                else -> msg.ifBlank { if (isArabic) "تعذر الاتصال بنوفا حالياً." else "Unable to reach Nova right now." }
             }
         }
     }

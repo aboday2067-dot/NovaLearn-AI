@@ -231,11 +231,18 @@ class NovaAdvancedAiService {
         fun mapFriendlyError(e: Throwable, isArabic: Boolean): String {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             Log.e(TAG, "Advanced AI error", e)
-            return when (e) {
-                is TimeoutCancellationException ->
+            val msg = e.localizedMessage.orEmpty()
+            return when {
+                e is TimeoutCancellationException ->
                     if (isArabic) "انتهت مهلة التحليل (60 ثانية). حاول مرة أخرى."
                     else "Analysis timed out after 60s. Please try again."
-                else -> e.localizedMessage ?: (if (isArabic) "حدث خطأ أثناء الاتصال بنوفا." else "Unable to reach Nova right now.")
+                msg.contains("App Check", ignoreCase = true) ->
+                    if (isArabic) {
+                        "رمز Firebase App Check غير مسجل لهذا الهاتف (نسخة Debug). افتح الملف الشخصي ← لوحة الإدارة لنسخ رمز التطوير وإضافته في Firebase Console."
+                    } else {
+                        "Firebase App Check token isn't registered for this debug build. Open Profile -> Admin Dashboard to copy this device's Debug Token and register it in Firebase Console."
+                    }
+                else -> msg.ifBlank { if (isArabic) "حدث خطأ أثناء الاتصال بنوفا." else "Unable to reach Nova right now." }
             }
         }
     }

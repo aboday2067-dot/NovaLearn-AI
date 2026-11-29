@@ -4,7 +4,9 @@ import android.content.Context
 import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
+import com.example.model.AppAnnouncement
 import com.example.model.CommunityPost
+import com.example.model.CurriculumModule
 import com.example.model.LessonProgress
 import com.example.model.NovaNote
 import com.example.model.NovaRole
@@ -149,6 +151,30 @@ class NovaFirestoreRepository(
         )
     }
 
+    fun observeCurricula(expectedUid: String): Flow<List<CurriculumModule>> = flow {
+        val uid = requireUserId()
+        check(uid == expectedUid) { "Session UID mismatch." }
+        val path = "curricula"
+        emitAll(
+            db.collection("curricula")
+                .whereEqualTo("visibility", "PUBLIC")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        CurriculumModule::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(
+                        compareBy<CurriculumModule> { it.world }
+                            .thenBy { it.academicYear }
+                            .thenBy { it.gradeOrLevel }
+                            .thenBy { it.subjectName }
+                            .thenBy { it.orderIndex }
+                    )
+                }
+                .guardFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
     suspend fun ensureUserProfile(
         defaultDisplayName: String,
         preferredLanguage: String,
@@ -180,6 +206,24 @@ class NovaFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(payload).await()
+                syncDirectorySnapshot(
+                    uid = uid,
+                    displayName = cleanName,
+                    avatarBase64 = null,
+                    preferredWorld = NovaWorld.SCHOOL.name,
+                    xpPoints = 25L
+                )
+            } else {
+                val existing = snap.toObject(UserProfile::class.java)
+                if (existing != null) {
+                    syncDirectorySnapshot(
+                        uid = uid,
+                        displayName = existing.displayName.ifBlank { defaultDisplayName }.take(80),
+                        avatarBase64 = existing.avatarBase64,
+                        preferredWorld = NovaWorld.fromRaw(existing.preferredWorld).name,
+                        xpPoints = existing.xpPoints.coerceAtLeast(0L)
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -239,6 +283,14 @@ class NovaFirestoreRepository(
             )
             // Keep null avatarBase64 explicit only if clearing existing avatar; rules allow null!
             docRef.update(payload).await()
+            val latest = docRef.get().await().toObject(UserProfile::class.java)
+            syncDirectorySnapshot(
+                uid = uid,
+                displayName = cleanName,
+                avatarBase64 = avatarBase64,
+                preferredWorld = preferredWorld.name,
+                xpPoints = latest?.xpPoints?.coerceAtLeast(0L) ?: 0L
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -263,6 +315,16 @@ class NovaFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val latest = docRef.get().await().toObject(UserProfile::class.java)
+            if (latest != null) {
+                syncDirectorySnapshot(
+                    uid = uid,
+                    displayName = latest.displayName.ifBlank { "Nova Learner" }.take(80),
+                    avatarBase64 = avatarBase64,
+                    preferredWorld = NovaWorld.fromRaw(latest.preferredWorld).name,
+                    xpPoints = latest.xpPoints.coerceAtLeast(0L)
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -289,6 +351,56 @@ class NovaFirestoreRepository(
             if (novaLiteMode != null) updates["novaLiteMode"] = novaLiteMode
             if (preferredWorld != null) updates["preferredWorld"] = preferredWorld.name
             docRef.update(updates).await()
+            if (preferredWorld != null) {
+                val latest = docRef.get().await().toObject(UserProfile::class.java)
+                if (latest != null) {
+                    syncDirectorySnapshot(
+                        uid = uid,
+                        displayName = latest.displayName.ifBlank { "Nova Learner" }.take(80),
+                        avatarBase64 = latest.avatarBase64,
+                        preferredWorld = preferredWorld.name,
+                        xpPoints = latest.xpPoints.coerceAtLeast(0L)
+                    )
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAcademicSelection(
+        preferredWorld: NovaWorld,
+        academicYear: String?,
+        gradeOrLevel: String?,
+        subjectName: String?
+    ): Result<Unit> {
+        var docPath = "users/unknown"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val updates = mutableMapOf<String, Any?>(
+                "preferredWorld" to preferredWorld.name,
+                "selectedAcademicYear" to academicYear?.trim()?.take(60)?.ifEmpty { null },
+                "selectedGradeOrLevel" to gradeOrLevel?.trim()?.take(100)?.ifEmpty { null },
+                "selectedSubject" to subjectName?.trim()?.take(100)?.ifEmpty { null },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+            val latest = docRef.get().await().toObject(UserProfile::class.java)
+            if (latest != null) {
+                syncDirectorySnapshot(
+                    uid = uid,
+                    displayName = latest.displayName.ifBlank { "Nova Learner" }.take(80),
+                    avatarBase64 = latest.avatarBase64,
+                    preferredWorld = preferredWorld.name,
+                    xpPoints = latest.xpPoints.coerceAtLeast(0L)
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -517,12 +629,46 @@ class NovaFirestoreRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val latest = docRef.get().await().toObject(UserProfile::class.java)
+            if (latest != null) {
+                syncDirectorySnapshot(
+                    uid = uid,
+                    displayName = latest.displayName.ifBlank { "Nova Learner" }.take(80),
+                    avatarBase64 = latest.avatarBase64,
+                    preferredWorld = NovaWorld.fromRaw(latest.preferredWorld).name,
+                    xpPoints = latest.xpPoints.coerceAtLeast(0L)
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun syncDirectorySnapshot(
+        uid: String,
+        displayName: String,
+        avatarBase64: String?,
+        preferredWorld: String,
+        xpPoints: Long
+    ) {
+        try {
+            val dirPayload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "displayName" to displayName.trim().ifBlank { "Nova Learner" }.take(80),
+                "avatarBase64" to avatarBase64?.takeIf { it.length <= 140_000 },
+                "preferredWorld" to preferredWorld,
+                "xpPoints" to xpPoints.coerceIn(0L, 10_000_000L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("user_directory").document(uid).set(dirPayload).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-blocking peer directory sync
         }
     }
 }

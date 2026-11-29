@@ -38,6 +38,9 @@
           "description": "App appearance mode."
         },
         "novaLiteMode": { "type": "boolean", "description": "Low-bandwidth Nova Lite mode flag." },
+        "selectedAcademicYear": { "type": "string", "description": "Learner selected academic year." },
+        "selectedGradeOrLevel": { "type": "string", "description": "Learner selected school grade or university semester." },
+        "selectedSubject": { "type": "string", "description": "Learner selected curriculum subject." },
         "xpPoints": { "type": "integer", "description": "Total learning XP earned." },
         "streakDays": { "type": "integer", "description": "Current active learning streak." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
@@ -57,24 +60,34 @@
         "updatedAt"
       ]
     },
+    "UserDirectoryItem": {
+      "title": "UserDirectoryItem",
+      "description": "Public learner card visible to authenticated learners for direct chats and group invitations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "avatarBase64": { "type": "string" },
+        "preferredWorld": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "xpPoints": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "preferredWorld", "xpPoints", "updatedAt"]
+    },
     "LessonProgress": {
       "title": "LessonProgress",
       "description": "Per-user progress, offline bookmarking, and mastery tracking for a lesson.",
       "type": "object",
       "properties": {
-        "lessonId": { "type": "string", "description": "Identifier of the lesson." },
-        "world": {
-          "type": "string",
-          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
-          "description": "Educational world of the lesson."
-        },
-        "title": { "type": "string", "description": "Lesson title." },
-        "completed": { "type": "boolean", "description": "Whether the learner completed the lesson." },
-        "bookmarked": { "type": "boolean", "description": "Whether the lesson is saved for Nova Lite offline access." },
-        "masteryScore": { "type": "integer", "description": "Mastery score from 0 to 100." },
-        "notes": { "type": "string", "description": "Personal study notes for the lesson." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+        "lessonId": { "type": "string" },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "title": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "bookmarked": { "type": "boolean" },
+        "masteryScore": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["lessonId", "world", "title", "completed", "bookmarked", "masteryScore", "createdAt", "updatedAt"]
     },
@@ -83,21 +96,20 @@
       "description": "Saved hands-on Nova Lab experiment, Explain-It-Back evaluation, or Challenge score.",
       "type": "object",
       "properties": {
-        "world": {
-          "type": "string",
-          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
-          "description": "Associated educational world."
-        },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
         "labType": {
           "type": "string",
-          "enum": ["PROJECTILE_LAB", "COMPOUND_LAB", "ALGORITHM_LAB", "RESEARCH_SYNTHESIS", "EXPLAIN_IT_BACK", "CHALLENGE_QUIZ"],
-          "description": "Type of practice activity."
+          "enum": [
+            "PROJECTILE_LAB", "COMPOUND_LAB", "ALGORITHM_LAB", "RESEARCH_SYNTHESIS",
+            "EXPLAIN_IT_BACK", "CHALLENGE_QUIZ", "CODING_LAB", "CHEMISTRY_LAB",
+            "BIOLOGY_LAB", "MATH_LAB", "ASTRONOMY_LAB", "CIRCUIT_LAB", "UNIVERSAL_SCIENCE_LAB"
+          ]
         },
-        "title": { "type": "string", "description": "Activity title." },
-        "summary": { "type": "string", "description": "Results, parameters, or Nova feedback summary." },
-        "score": { "type": "integer", "description": "Score from 0 to 100." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "score": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["world", "labType", "title", "summary", "score", "createdAt", "updatedAt"]
     },
@@ -106,20 +118,12 @@
       "description": "Saved AI guidance or visual explanation from Nova Companion.",
       "type": "object",
       "properties": {
-        "role": {
-          "type": "string",
-          "enum": ["TEACHER", "GUIDE", "PARTNER"],
-          "description": "Nova role used for the note."
-        },
-        "world": {
-          "type": "string",
-          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
-          "description": "Associated world."
-        },
-        "topic": { "type": "string", "description": "Topic heading." },
-        "content": { "type": "string", "description": "Saved explanation or visual summary." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+        "role": { "type": "string", "enum": ["TEACHER", "GUIDE", "PARTNER"] },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "topic": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["role", "world", "topic", "content", "createdAt", "updatedAt"]
     },
@@ -128,27 +132,163 @@
       "description": "Collaborative study insight or question shared in Nova Community.",
       "type": "object",
       "properties": {
-        "authorId": { "type": "string", "description": "UID of the post author." },
-        "authorName": { "type": "string", "description": "Display name of the author." },
-        "world": {
-          "type": "string",
-          "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"],
-          "description": "Educational world tag."
-        },
-        "title": { "type": "string", "description": "Post title." },
-        "body": { "type": "string", "description": "Post content." },
-        "visibility": { "type": "string", "enum": ["PUBLIC"], "description": "Visibility scope." },
-        "likesCount": { "type": "integer", "description": "Number of helpful likes." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "likesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "world", "title", "body", "visibility", "likesCount", "createdAt", "updatedAt"]
+    },
+    "StudyGroup": {
+      "title": "StudyGroup",
+      "description": "WhatsApp-style collaborative study group.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "createdBy": { "type": "string" },
+        "memberIds": { "type": "array" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "world", "visibility", "createdBy", "memberIds", "createdAt", "updatedAt"]
+    },
+    "DirectChatThread": {
+      "title": "DirectChatThread",
+      "description": "1:1 WhatsApp-style private chat thread between two learners.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantNames", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a study group or 1:1 direct chat (text, voice note, challenge invite, or call event).",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderAvatar": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "VOICE_NOTE", "CHALLENGE_INVITE", "CALL_EVENT"] },
+        "text": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "audioBase64": { "type": "string" },
+        "challengeId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "messageType", "text", "durationSec", "createdAt"]
+    },
+    "LiveChallengeRoom": {
+      "title": "LiveChallengeRoom",
+      "description": "Real-time multiplayer timed quiz challenge room.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "topic": { "type": "string" },
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "status": { "type": "string", "enum": ["LOBBY", "LIVE", "FINISHED"] },
+        "questionCount": { "type": "integer" },
+        "questionsJson": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "participantCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "topic", "world", "hostId", "hostName", "status", "questionCount", "questionsJson", "visibility", "participantCount", "createdAt", "updatedAt"]
+    },
+    "ChallengeParticipant": {
+      "title": "ChallengeParticipant",
+      "description": "Live leaderboard entry for a participant in a live challenge room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "score": { "type": "integer" },
+        "answeredCount": { "type": "integer" },
+        "finished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "score", "answeredCount", "finished", "updatedAt"]
+    },
+    "LiveCallRoom": {
+      "title": "LiveCallRoom",
+      "description": "Real-time audio/video call room signaling state for group or 1:1 calls.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["DIRECT", "GROUP"] },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "callType": { "type": "string", "enum": ["AUDIO", "VIDEO"] },
+        "status": { "type": "string", "enum": ["RINGING", "ACTIVE", "ENDED"] },
+        "memberIds": { "type": "array" },
+        "activeUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["hostId", "hostName", "targetType", "targetId", "targetName", "callType", "status", "memberIds", "activeUids", "createdAt", "updatedAt"]
+    },
+    "AppAnnouncement": {
+      "title": "AppAnnouncement",
+      "description": "Admin-managed global banner displayed to all learners.",
+      "type": "object",
+      "properties": {
+        "messageAr": { "type": "string" },
+        "messageEn": { "type": "string" },
+        "active": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageAr", "messageEn", "active", "updatedBy", "updatedAt"]
+    },
+    "CurriculumModule": {
+      "title": "CurriculumModule",
+      "description": "Admin-managed school or university curriculum textbook, grade/semester, subject, and syllabus content.",
+      "type": "object",
+      "properties": {
+        "world": { "type": "string", "enum": ["SCHOOL", "UNIVERSITY", "PROFESSIONAL", "RESEARCH"] },
+        "academicYear": { "type": "string" },
+        "gradeOrLevel": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "textbookTitle": { "type": "string" },
+        "unitOrChapter": { "type": "string" },
+        "syllabusContent": { "type": "string" },
+        "orderIndex": { "type": "integer" },
+        "strictScope": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "world", "academicYear", "gradeOrLevel", "subjectName", "textbookTitle",
+        "unitOrChapter", "syllabusContent", "orderIndex", "strictScope", "visibility",
+        "createdBy", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private learner profile document owned by userId."
+      "description": "Private learner profile document owned by userId (Admin readable/XP-moderatable)."
     },
     "/users/{userId}/lesson_progress/{lessonId}": {
       "schema": { "$ref": "#/entities/LessonProgress" },
@@ -162,9 +302,49 @@
       "schema": { "$ref": "#/entities/NovaNote" },
       "description": "Learner saved Nova Companion explanations."
     },
+    "/user_directory/{userId}": {
+      "schema": { "$ref": "#/entities/UserDirectoryItem" },
+      "description": "Public learner directory cards for chat discovery."
+    },
     "/community_posts/{postId}": {
       "schema": { "$ref": "#/entities/CommunityPost" },
       "description": "Shared Nova Community learning insights and questions."
+    },
+    "/study_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/StudyGroup" },
+      "description": "Collaborative WhatsApp-style study groups."
+    },
+    "/study_groups/{groupId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a study group."
+    },
+    "/direct_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChatThread" },
+      "description": "1:1 private chat threads."
+    },
+    "/direct_chats/{chatId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a 1:1 direct chat."
+    },
+    "/live_challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/LiveChallengeRoom" },
+      "description": "Live multiplayer timed challenge rooms."
+    },
+    "/live_challenges/{challengeId}/participants/{userId}": {
+      "schema": { "$ref": "#/entities/ChallengeParticipant" },
+      "description": "Participant scores in a live challenge room."
+    },
+    "/call_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveCallRoom" },
+      "description": "Real-time voice and video call signaling rooms."
+    },
+    "/app_config/announcement": {
+      "schema": { "$ref": "#/entities/AppAnnouncement" },
+      "description": "Admin-managed global platform announcement."
+    },
+    "/curricula/{curriculumId}": {
+      "schema": { "$ref": "#/entities/CurriculumModule" },
+      "description": "Admin-managed school and university curriculum units and textbooks."
     }
   }
 }

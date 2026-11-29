@@ -78,8 +78,15 @@ enum class LabType(
     val titleEn: String,
     val titleAr: String
 ) {
-    PROJECTILE_LAB("Kinematics & Projectile Lab", "مختبر الحركة والمقذوفات"),
-    COMPOUND_LAB("Growth & Economics Lab", "مختبر النمو والاقتصاد"),
+    UNIVERSAL_SCIENCE_LAB("Any Science Simulator", "مختبر كل العلوم"),
+    CODING_LAB("Programming & Code Lab", "مختبر البرمجة والأكواد"),
+    PROJECTILE_LAB("Physics & Planets Lab", "مختبر الفيزياء والكواكب"),
+    CHEMISTRY_LAB("Chemistry & pH Lab", "مختبر الكيمياء والتفاعلات"),
+    BIOLOGY_LAB("Biology & Medicine Lab", "مختبر الأحياء والطب"),
+    MATH_LAB("Math & Calculus Lab", "مختبر الرياضيات والتفاضل"),
+    ASTRONOMY_LAB("Astronomy & Orbits Lab", "مختبر الفلك والمدارات"),
+    CIRCUIT_LAB("Circuits & Engineering Lab", "مختبر الدوائر الكهربائية"),
+    COMPOUND_LAB("Economics & Growth Lab", "مختبر الاقتصاد والنمو"),
     ALGORITHM_LAB("Binary Search & Logic Lab", "مختبر الخوارزميات والمنطق"),
     RESEARCH_SYNTHESIS("Research Hypothesis Lab", "مختبر صياغة الفرضيات"),
     EXPLAIN_IT_BACK("Explain It Back", "اشرحها بطريقتك"),
@@ -87,7 +94,7 @@ enum class LabType(
 
     companion object {
         fun fromRaw(raw: String?): LabType =
-            entries.firstOrNull { it.name == raw } ?: PROJECTILE_LAB
+            entries.firstOrNull { it.name == raw } ?: UNIVERSAL_SCIENCE_LAB
     }
 }
 
@@ -112,6 +119,9 @@ data class UserProfile(
     val preferredLanguage: String = "en",
     val themeMode: String = "system",
     val novaLiteMode: Boolean = false,
+    val selectedAcademicYear: String? = null,
+    val selectedGradeOrLevel: String? = null,
+    val selectedSubject: String? = null,
     val xpPoints: Long = 0L,
     val streakDays: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -233,7 +243,21 @@ data class LearnerFollowUpContext(
     val nextLessonTitle: String?,
     val bookmarkedTitles: List<String>,
     val recentPracticeSummary: String,
-    val needsReviewTopics: List<String>
+    val needsReviewTopics: List<String>,
+    val academicYear: String? = null,
+    val gradeOrLevel: String? = null,
+    val subjectName: String? = null,
+    val textbookTitle: String? = null,
+    val syllabusExcerpt: String? = null,
+    val curriculumUnitTitles: List<String> = emptyList(),
+    val strictCurriculumLock: Boolean = false
+)
+
+data class CurriculumExamPrep(
+    val title: String,
+    val keyFormulasOrConcepts: List<String>,
+    val rapidQaPairs: List<Pair<String, String>>,
+    val examTip: String
 )
 
 data class MentorCheckIn(

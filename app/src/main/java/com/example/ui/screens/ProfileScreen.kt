@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -69,6 +70,8 @@ fun ProfileScreen(
     strings: AppStrings,
     profileState: UiState<UserProfile?>,
     isSaving: Boolean,
+    isAdmin: Boolean = false,
+    onOpenAdminDashboard: () -> Unit = {},
     onUpdateAvatarOnly: (String?) -> Unit,
     onSaveProfile: (
         displayName: String,
@@ -175,6 +178,60 @@ fun ProfileScreen(
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
+
+        if (isAdmin) {
+            Card(
+                onClick = onOpenAdminDashboard,
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_admin_dashboard_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "لوحة إدارة المنصة (للمدير فقط)" else "Platform Admin Console",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (strings.isArabic) {
+                                    "إدارة المستخدمين، الإعلانات، رمز App Check، والرقابة"
+                                } else {
+                                    "Manage users, announcements, App Check debug UUID & moderation"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = onOpenAdminDashboard,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(if (strings.isArabic) "فتح" else "Open")
+                    }
+                }
+            }
+        }
 
         // Avatar Photo Card (with immediate Firestore cloud persistence)
         Card(

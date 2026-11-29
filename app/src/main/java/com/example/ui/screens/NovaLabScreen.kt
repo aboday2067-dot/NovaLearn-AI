@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,18 +22,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,43 +51,60 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.AppStrings
 import com.example.core.localizedTitle
+import com.example.model.CodeSandboxResult
 import com.example.model.LabType
 import com.example.model.NovaWorld
 import com.example.model.PracticeRecord
+import com.example.model.ProgrammingLanguage
 import com.example.model.UiState
+import com.example.model.UniversalScienceResult
+import com.example.ui.components.AstronomyOrbitsLabCard
+import com.example.ui.components.BiologyEnzymeLabCard
+import com.example.ui.components.ChemistryPhLabCard
+import com.example.ui.components.CircuitsOhmLabCard
+import com.example.ui.components.LabMetricChip
+import com.example.ui.components.MathCalculusLabCard
+import com.example.ui.components.PhysicsPlanetsLabCard
 import com.example.ui.theme.ForestGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.NovaPurple
 import com.example.ui.theme.SkyBlue
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Composable
 fun NovaLabScreen(
     strings: AppStrings,
     selectedLab: LabType,
     recordsState: UiState<List<PracticeRecord>>,
+    codeSandboxState: UiState<CodeSandboxResult>,
+    scienceSimState: UiState<UniversalScienceResult>,
     onSelectLab: (LabType) -> Unit,
+    onRunCodeSandbox: (ProgrammingLanguage, String, String) -> Unit,
+    onRunUniversalScience: (discipline: String, idea: String, params: String) -> Unit,
+    onSpeakLabText: (String, String) -> Unit,
     onSaveExperiment: (world: NovaWorld, labType: LabType, title: String, summary: String, score: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val labTabs = remember {
         listOf(
+            LabType.UNIVERSAL_SCIENCE_LAB,
+            LabType.CODING_LAB,
             LabType.PROJECTILE_LAB,
+            LabType.CHEMISTRY_LAB,
+            LabType.BIOLOGY_LAB,
+            LabType.MATH_LAB,
+            LabType.ASTRONOMY_LAB,
+            LabType.CIRCUIT_LAB,
             LabType.COMPOUND_LAB,
             LabType.ALGORITHM_LAB,
             LabType.RESEARCH_SYNTHESIS
@@ -98,16 +124,23 @@ fun NovaLabScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Science,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = if (strings.isArabic) "مختبر نوفا التفاعلي" else "Nova Interactive Practice Lab",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Icon(Icons.Rounded.Science, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            text = if (strings.isArabic) "مختبر نوفا الشامل لكل العلوم والبرمجة" else "Nova Universal Science & Code Lab",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (strings.isArabic) {
+                                "محاكاة واقعية للفيزياء، الكيمياء، الأحياء، الرياضيات، الفلك، الدوائر، البرمجة وأي علم في الكون"
+                            } else {
+                                "Realistic interactive simulators for Programming and every Science in the universe"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(labTabs) { lab ->
@@ -124,30 +157,51 @@ fun NovaLabScreen(
 
         item {
             when (selectedLab) {
-                LabType.PROJECTILE_LAB -> ProjectileLabCard(
+                LabType.UNIVERSAL_SCIENCE_LAB -> UniversalScienceSimulatorCard(
                     strings = strings,
+                    state = scienceSimState,
+                    onRun = onRunUniversalScience,
+                    onSpeak = onSpeakLabText,
                     onSave = { title, summary, score ->
-                        onSaveExperiment(NovaWorld.SCHOOL, LabType.PROJECTILE_LAB, title, summary, score)
+                        onSaveExperiment(NovaWorld.RESEARCH, LabType.UNIVERSAL_SCIENCE_LAB, title, summary, score)
                     }
                 )
-                LabType.COMPOUND_LAB -> CompoundGrowthLabCard(
+                LabType.CODING_LAB -> CodingIdeLabCard(
                     strings = strings,
+                    state = codeSandboxState,
+                    onRunCode = onRunCodeSandbox,
+                    onSpeak = onSpeakLabText,
                     onSave = { title, summary, score ->
-                        onSaveExperiment(NovaWorld.PROFESSIONAL, LabType.COMPOUND_LAB, title, summary, score)
+                        onSaveExperiment(NovaWorld.PROFESSIONAL, LabType.CODING_LAB, title, summary, score)
                     }
                 )
-                LabType.ALGORITHM_LAB -> BinarySearchLabCard(
-                    strings = strings,
-                    onSave = { title, summary, score ->
-                        onSaveExperiment(NovaWorld.UNIVERSITY, LabType.ALGORITHM_LAB, title, summary, score)
-                    }
-                )
-                else -> ResearchSynthesisLabCard(
-                    strings = strings,
-                    onSave = { title, summary, score ->
-                        onSaveExperiment(NovaWorld.RESEARCH, LabType.RESEARCH_SYNTHESIS, title, summary, score)
-                    }
-                )
+                LabType.PROJECTILE_LAB -> PhysicsPlanetsLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.SCHOOL, LabType.PROJECTILE_LAB, t, s, sc)
+                }
+                LabType.CHEMISTRY_LAB -> ChemistryPhLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.SCHOOL, LabType.CHEMISTRY_LAB, t, s, sc)
+                }
+                LabType.BIOLOGY_LAB -> BiologyEnzymeLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.UNIVERSITY, LabType.BIOLOGY_LAB, t, s, sc)
+                }
+                LabType.MATH_LAB -> MathCalculusLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.UNIVERSITY, LabType.MATH_LAB, t, s, sc)
+                }
+                LabType.ASTRONOMY_LAB -> AstronomyOrbitsLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.RESEARCH, LabType.ASTRONOMY_LAB, t, s, sc)
+                }
+                LabType.CIRCUIT_LAB -> CircuitsOhmLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.UNIVERSITY, LabType.CIRCUIT_LAB, t, s, sc)
+                }
+                LabType.COMPOUND_LAB -> CompoundGrowthLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.PROFESSIONAL, LabType.COMPOUND_LAB, t, s, sc)
+                }
+                LabType.ALGORITHM_LAB -> BinarySearchLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.UNIVERSITY, LabType.ALGORITHM_LAB, t, s, sc)
+                }
+                else -> ResearchSynthesisLabCard(strings) { t, s, sc ->
+                    onSaveExperiment(NovaWorld.RESEARCH, LabType.RESEARCH_SYNTHESIS, t, s, sc)
+                }
             }
         }
 
@@ -161,17 +215,10 @@ fun NovaLabScreen(
 
         if (records.isEmpty()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (strings.isArabic) {
-                            "جرب أي مختبر أعلاه واحفظ نتيجتك لتظهر هنا في سجل الممارسة."
-                        } else {
-                            "Run any lab experiment above and save your result to build your Practice Record."
-                        },
+                        text = if (strings.isArabic) "شغّل أي محاكاة أو تجربة بالأعلى واحفظ النتيجة لتظهر في سجل الممارسة."
+                        else "Run any experiment or code sandbox above and save your result to build your Practice Record.",
                         modifier = Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -179,37 +226,18 @@ fun NovaLabScreen(
             }
         } else {
             items(records, key = { it.id }) { rec ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-                ) {
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = rec.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = rec.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(rec.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(rec.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
+                        Surface(shape = RoundedCornerShape(999.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                             Text(
                                 text = "${rec.score}%",
                                 style = MaterialTheme.typography.labelLarge,
@@ -227,138 +255,213 @@ fun NovaLabScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProjectileLabCard(
+private fun UniversalScienceSimulatorCard(
     strings: AppStrings,
-    onSave: (title: String, summary: String, score: Int) -> Unit
+    state: UiState<UniversalScienceResult>,
+    onRun: (String, String, String) -> Unit,
+    onSpeak: (String, String) -> Unit,
+    onSave: (String, String, Int) -> Unit
 ) {
-    var angleDeg by remember { mutableFloatStateOf(45f) }
-    var velocity by remember { mutableFloatStateOf(24f) }
+    val disciplines = remember(strings.isArabic) {
+        if (strings.isArabic) {
+            listOf("الفيزياء الكمية", "الطب وعلم الأعصاب", "الهندسة الوراثية", "الفيزياء الفلكية", "الديناميكا الحرارية", "الروبوتات والذكاء الاصطناعي", "الجيولوجيا والمناخ")
+        } else {
+            listOf("Quantum Mechanics", "Medicine & Neuroscience", "Genetics & CRISPR", "Astrophysics", "Thermodynamics", "Robotics & AI", "Geology & Climate")
+        }
+    }
+    var selectedDiscipline by remember { mutableStateOf(disciplines.first()) }
+    var experimentPrompt by remember { mutableStateOf("") }
+    var parameters by remember { mutableStateOf("") }
 
-    val g = 9.81f
-    val rad = angleDeg * (PI.toFloat() / 180f)
-    val vx = velocity * cos(rad)
-    val vy = velocity * sin(rad)
-    val flightTime = (2f * vy) / g
-    val maxHeight = (vy * vy) / (2f * g)
-    val range = vx * flightTime
-    val optimalityScore = (100 - (kotlin.math.abs(angleDeg - 45f) * 1.6f)).roundToInt().coerceIn(40, 100)
-
-    val curveColor = MaterialTheme.colorScheme.primary
-    val accentColor = MaterialTheme.colorScheme.secondary
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = LabType.PROJECTILE_LAB.localizedTitle(strings.isArabic),
+                text = if (strings.isArabic) "محاكي الكون العلمي الشامل (أي علم أو تجربة)" else "Universal Cosmic Science Simulator (Any Field)",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(190.dp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                disciplines.forEach { d ->
+                    FilterChip(selected = selectedDiscipline == d, onClick = { selectedDiscipline = d }, label = { Text(d) })
+                }
+            }
+            OutlinedTextField(
+                value = experimentPrompt,
+                onValueChange = { experimentPrompt = it },
+                label = { Text(if (strings.isArabic) "صف التجربة أو الظاهرة (مثلاً: تشابك كمي، تفاعل دواء، ثقب أسود...)" else "Describe any experiment or phenomenon in any science") },
+                modifier = Modifier.fillMaxWidth().testTag("universal_science_prompt")
+            )
+            OutlinedTextField(
+                value = parameters,
+                onValueChange = { parameters = it },
+                label = { Text(if (strings.isArabic) "المعطيات والظروف الابتدائية (اختياري)" else "Initial Parameters / Conditions (optional)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = { onRun(selectedDiscipline, experimentPrompt, parameters) },
+                enabled = experimentPrompt.isNotBlank() && state !is UiState.Loading,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("run_universal_science_btn")
             ) {
-                Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                    val maxRangeScale = 165f
-                    val maxHeightScale = 85f
-                    val groundY = size.height - 10f
-
-                    // Ground & guide grid
-                    drawLine(gridColor, Offset(0f, groundY), Offset(size.width, groundY), strokeWidth = 3f)
-                    drawLine(gridColor, Offset(0f, groundY * 0.5f), Offset(size.width, groundY * 0.5f), strokeWidth = 1.5f)
-
-                    val path = Path()
-                    val steps = 40
-                    var peakPoint = Offset(0f, groundY)
-                    for (i in 0..steps) {
-                        val t = (i.toFloat() / steps) * flightTime
-                        val x = vx * t
-                        val y = vy * t - 0.5f * g * t * t
-                        val px = (x / maxRangeScale).coerceIn(0f, 1f) * size.width
-                        val py = groundY - (y / maxHeightScale).coerceIn(0f, 1f) * (groundY - 12f)
-                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                        if (i == steps / 2) peakPoint = Offset(px, py)
-                    }
-                    drawPath(
-                        path = path,
-                        brush = Brush.horizontalGradient(listOf(curveColor, accentColor, NovaPurple)),
-                        style = Stroke(width = 7f, cap = StrokeCap.Round)
-                    )
-                    drawCircle(color = NovaPurple, radius = 10f, center = peakPoint)
+                if (state is UiState.Loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (strings.isArabic) "تشغيل المحاكاة الواقعية الآن" else "Run Realistic Simulation")
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                MetricChip(
-                    label = if (strings.isArabic) "المدى" else "Range",
-                    value = "${range.roundToInt()} m"
-                )
-                MetricChip(
-                    label = if (strings.isArabic) "أقصى ارتفاع" else "Max Height",
-                    value = "${maxHeight.roundToInt()} m"
-                )
-                MetricChip(
-                    label = if (strings.isArabic) "الزمن" else "Flight",
-                    value = "${(flightTime * 10).roundToInt() / 10.0} s"
+            when (state) {
+                is UiState.Error -> {
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.errorContainer) {
+                        Text(state.message, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+                is UiState.Success -> {
+                    val res = state.data
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${res.discipline}: ${res.experimentTitle}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = { onSpeak("sci_read_${res.experimentTitle}", "${res.experimentTitle}. ${res.calculatedOutcome}. ${res.realWorldInsight}") },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.VolumeUp, contentDescription = strings.listenToNova, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            if (res.governingEquations.isNotBlank()) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Text(res.governingEquations, fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                                }
+                            }
+                            Text(res.calculatedOutcome, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            res.mechanismSteps.forEachIndexed { i, step ->
+                                Text("${i + 1}. $step", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(res.realWorldInsight, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Button(
+                                onClick = { onSave(res.experimentTitle, "${res.discipline}: ${res.calculatedOutcome}", res.precisionScore) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.saveExperiment)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodingIdeLabCard(
+    strings: AppStrings,
+    state: UiState<CodeSandboxResult>,
+    onRunCode: (ProgrammingLanguage, String, String) -> Unit,
+    onSpeak: (String, String) -> Unit,
+    onSave: (String, String, Int) -> Unit
+) {
+    var lang by remember { mutableStateOf(ProgrammingLanguage.PYTHON) }
+    var code by remember(lang) { mutableStateOf(lang.starterCode) }
+    var customInput by remember { mutableStateOf("") }
+
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = if (strings.isArabic) "بيئة البرمجة والتتبع الحي (IDE)" else "Live Programming IDE & Execution Tracer",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            Text(
-                text = if (strings.isArabic) "زاوية الإطلاق: ${angleDeg.roundToInt()}°" else "Launch Angle: ${angleDeg.roundToInt()}°",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = angleDeg,
-                onValueChange = { angleDeg = it },
-                valueRange = 15f..80f,
-                modifier = Modifier.testTag("projectile_angle_slider")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ProgrammingLanguage.entries.forEach { p ->
+                    FilterChip(selected = lang == p, onClick = { lang = p }, label = { Text(p.label) })
+                }
+            }
+
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                label = { Text("${lang.label} Source Code") },
+                textStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag("coding_ide_input")
             )
 
-            Text(
-                text = if (strings.isArabic) "السرعة الابتدائية: ${velocity.roundToInt()} م/ث" else "Initial Velocity: ${velocity.roundToInt()} m/s",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = velocity,
-                onValueChange = { velocity = it },
-                valueRange = 10f..40f,
-                modifier = Modifier.testTag("projectile_velocity_slider")
+            OutlinedTextField(
+                value = customInput,
+                onValueChange = { customInput = it },
+                label = { Text(if (strings.isArabic) "مدخلات التشغيل (stdin) - اختياري" else "Program Input (stdin) - Optional") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             Button(
-                onClick = {
-                    val title = if (strings.isArabic) {
-                        "تجربة مقذوف (${angleDeg.roundToInt()}°، ${velocity.roundToInt()} م/ث)"
-                    } else {
-                        "Projectile Run (${angleDeg.roundToInt()}°, ${velocity.roundToInt()} m/s)"
-                    }
-                    val summary = "Range: ${range.roundToInt()}m | Max Height: ${maxHeight.roundToInt()}m | Flight: ${(flightTime * 10).roundToInt() / 10.0}s"
-                    onSave(title, summary, optimalityScore)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("save_projectile_experiment_button")
+                onClick = { onRunCode(lang, code, customInput) },
+                enabled = code.isNotBlank() && state !is UiState.Loading,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("run_code_sandbox_btn")
             ) {
-                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(strings.saveExperiment)
+                if (state is UiState.Loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (strings.isArabic) "تشغيل وتتبع الكود" else "Run & Trace Code")
+                }
+            }
+
+            when (state) {
+                is UiState.Error -> {
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.errorContainer) {
+                        Text(state.message, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+                is UiState.Success -> {
+                    val res = state.data
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (strings.isArabic) "مخرجات التنفيذ (Stdout)" else "Execution Output", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                IconButton(
+                                    onClick = { onSpeak("code_read_${res.language}", "${res.simulatedOutput}. ${res.bugsOrImprovements}") },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Rounded.VolumeUp, contentDescription = strings.listenToNova, tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                            Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF0E1726), modifier = Modifier.fillMaxWidth()) {
+                                Text(res.simulatedOutput, fontFamily = JetBrainsMonoFontFamily, color = Color(0xFF7CE38B), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LabMetricChip("Time", res.timeComplexity)
+                                LabMetricChip("Space", res.spaceComplexity)
+                                LabMetricChip("Score", "${res.masteryScore}%")
+                            }
+                            res.stepByStepTrace.forEachIndexed { idx, line ->
+                                Text("${idx + 1}. $line", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(res.bugsOrImprovements, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Button(
+                                onClick = { onSave("Code (${res.language})", "Time ${res.timeComplexity} | ${res.simulatedOutput.take(200)}", res.masteryScore) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.saveExperiment)
+                            }
+                        }
+                    }
+                }
+                else -> Unit
             }
         }
     }
@@ -375,29 +478,10 @@ private fun CompoundGrowthLabCard(
     val finalValue = principal * (1.0 + ratePct / 100.0).pow(years.toDouble())
     val linearValue = principal * (1.0 + (ratePct / 100.0) * years.toDouble())
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = LabType.COMPOUND_LAB.localizedTitle(strings.isArabic),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-            ) {
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(LabType.COMPOUND_LAB.localizedTitle(strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().height(160.dp)) {
                 Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                     val maxVal = (principal * 1.2.pow(30.0)).toFloat()
                     val expPath = Path()
@@ -410,65 +494,25 @@ private fun CompoundGrowthLabCard(
                         val pyExp = size.height - ((eVal / maxVal).coerceIn(0f, 1f) * (size.height - 12f))
                         val pyLin = size.height - ((lVal / maxVal).coerceIn(0f, 1f) * (size.height - 12f))
                         if (t == 0) {
-                            expPath.moveTo(px, pyExp)
-                            linPath.moveTo(px, pyLin)
+                            expPath.moveTo(px, pyExp); linPath.moveTo(px, pyLin)
                         } else {
-                            expPath.lineTo(px, pyExp)
-                            linPath.lineTo(px, pyLin)
+                            expPath.lineTo(px, pyExp); linPath.lineTo(px, pyLin)
                         }
                     }
                     drawPath(linPath, color = SkyBlue, style = Stroke(width = 4f))
                     drawPath(expPath, color = ForestGreen, style = Stroke(width = 7f, cap = StrokeCap.Round))
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                MetricChip(
-                    label = if (strings.isArabic) "القيمة المركبة" else "Compound",
-                    value = "$${finalValue.roundToInt()}"
-                )
-                MetricChip(
-                    label = if (strings.isArabic) "النمو الخطي" else "Linear",
-                    value = "$${linearValue.roundToInt()}"
-                )
-                MetricChip(
-                    label = if (strings.isArabic) "المضاعف" else "Multiplier",
-                    value = "${((finalValue / principal) * 10).roundToInt() / 10.0}x"
-                )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                LabMetricChip(if (strings.isArabic) "مركب" else "Compound", "$${finalValue.roundToInt()}")
+                LabMetricChip(if (strings.isArabic) "خطي" else "Linear", "$${linearValue.roundToInt()}")
+                LabMetricChip(if (strings.isArabic) "المضاعف" else "Multiplier", "${((finalValue / principal) * 10).roundToInt() / 10.0}x")
             }
-
-            Text(
-                text = if (strings.isArabic) "معدل النمو السنوي: ${ratePct.roundToInt()}%" else "Annual Growth Rate: ${ratePct.roundToInt()}%",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = ratePct,
-                onValueChange = { ratePct = it },
-                valueRange = 2f..20f
-            )
-
-            Text(
-                text = if (strings.isArabic) "عدد السنوات: ${years.roundToInt()}" else "Time Horizon: ${years.roundToInt()} yrs",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = years,
-                onValueChange = { years = it },
-                valueRange = 5f..30f
-            )
-
+            Slider(value = ratePct, onValueChange = { ratePct = it }, valueRange = 2f..20f)
+            Slider(value = years, onValueChange = { years = it }, valueRange = 5f..30f)
             Button(
-                onClick = {
-                    val summary = "Principal $1000 @ ${ratePct.roundToInt()}% for ${years.roundToInt()} yrs -> $${finalValue.roundToInt()} vs $${linearValue.roundToInt()} linear"
-                    onSave("Compound Growth (${ratePct.roundToInt()}%, ${years.roundToInt()}y)", summary, 92)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("save_compound_experiment_button")
+                onClick = { onSave("Compound Growth (${ratePct.roundToInt()}%, ${years.roundToInt()}y)", "$1000 -> $${finalValue.roundToInt()} vs $${linearValue.roundToInt()}", 92) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -486,11 +530,9 @@ private fun BinarySearchLabCard(
     val sortedArray = remember { listOf(4, 9, 14, 21, 27, 33, 42, 48, 55, 63, 71, 79, 86, 92, 99) }
     var targetIndex by remember { mutableIntStateOf(10) }
     val target = sortedArray[targetIndex]
-
     val trace = remember(target) {
-        val steps = mutableListOf<Triple<Int, Int, Int>>() // low, mid, high
-        var lo = 0
-        var hi = sortedArray.lastIndex
+        val steps = mutableListOf<Triple<Int, Int, Int>>()
+        var lo = 0; var hi = sortedArray.lastIndex
         while (lo <= hi) {
             val mid = (lo + hi) / 2
             steps.add(Triple(lo, mid, hi))
@@ -499,85 +541,41 @@ private fun BinarySearchLabCard(
         }
         steps
     }
-
     val lastStep = trace.last()
 
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(LabType.ALGORITHM_LAB.localizedTitle(strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                text = LabType.ALGORITHM_LAB.localizedTitle(strings.isArabic),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = if (strings.isArabic) "القيمة المستهدفة: $target (مقارنات: ${trace.size})" else "Target Value: $target (Comparisons: ${trace.size} vs ${targetIndex + 1} linear)",
+                text = if (strings.isArabic) "القيمة المستهدفة: $target (مقارنات: ${trace.size})" else "Target: $target (${trace.size} comparisons)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 sortedArray.forEachIndexed { idx, value ->
                     val inRange = idx in lastStep.first..lastStep.third
                     val isFound = idx == lastStep.second
                     Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                when {
-                                    isFound -> ForestGreen
-                                    inRange -> SkyBlue.copy(alpha = 0.25f)
-                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                }
-                            ),
+                        modifier = Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(
+                            when {
+                                isFound -> ForestGreen
+                                inRange -> SkyBlue.copy(alpha = 0.25f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            }
+                        ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "$value",
-                            fontFamily = JetBrainsMonoFontFamily,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isFound) Color.White else MaterialTheme.colorScheme.onSurface
-                        )
+                        Text("$value", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = if (isFound) Color.White else MaterialTheme.colorScheme.onSurface)
                     }
                 }
             }
-
             trace.forEachIndexed { stepIdx, (lo, mid, hi) ->
-                Text(
-                    text = "Step ${stepIdx + 1}: lo=$lo, mid=$mid (${sortedArray[mid]}), hi=$hi",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Text("Step ${stepIdx + 1}: lo=$lo, mid=$mid (${sortedArray[mid]}), hi=$hi", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.bodySmall)
             }
-
-            Slider(
-                value = targetIndex.toFloat(),
-                onValueChange = { targetIndex = it.roundToInt().coerceIn(0, sortedArray.lastIndex) },
-                valueRange = 0f..(sortedArray.lastIndex.toFloat())
-            )
-
+            Slider(value = targetIndex.toFloat(), onValueChange = { targetIndex = it.roundToInt().coerceIn(0, sortedArray.lastIndex) }, valueRange = 0f..(sortedArray.lastIndex.toFloat()))
             Button(
-                onClick = {
-                    val summary = "Target $target found at index ${lastStep.second} in ${trace.size} steps (O(log n))"
-                    onSave("Binary Search Target $target", summary, 96)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("save_algo_experiment_button")
+                onClick = { onSave("Binary Search $target", "Target $target found at index ${lastStep.second} in ${trace.size} steps", 96) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -592,79 +590,26 @@ private fun ResearchSynthesisLabCard(
     strings: AppStrings,
     onSave: (title: String, summary: String, score: Int) -> Unit
 ) {
-    var independentVar by remember { mutableStateOf("") }
-    var dependentVar by remember { mutableStateOf("") }
-    var hypothesis by remember { mutableStateOf("") }
+    var iv by remember { mutableStateOf("") }
+    var dv by remember { mutableStateOf("") }
+    var hyp by remember { mutableStateOf("") }
+    val score = (listOf(iv, dv, hyp).count { it.trim().length >= 3 } * 33 + 1).coerceIn(50, 100)
 
-    val completeness = listOf(independentVar, dependentVar, hypothesis)
-        .count { it.trim().length >= 3 } * 33 + 1
-
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = LabType.RESEARCH_SYNTHESIS.localizedTitle(strings.isArabic),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            OutlinedTextField(
-                value = independentVar,
-                onValueChange = { independentVar = it },
-                label = { Text(if (strings.isArabic) "المتغير المستقل" else "Independent Variable") },
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = dependentVar,
-                onValueChange = { dependentVar = it },
-                label = { Text(if (strings.isArabic) "المتغير التابع" else "Dependent Variable") },
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = hypothesis,
-                onValueChange = { hypothesis = it },
-                label = { Text(if (strings.isArabic) "الفرضية القابلة للاختبار" else "Falsifiable Hypothesis") },
-                modifier = Modifier.fillMaxWidth()
-            )
-
+    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(LabType.RESEARCH_SYNTHESIS.localizedTitle(strings.isArabic), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            OutlinedTextField(value = iv, onValueChange = { iv = it }, label = { Text(if (strings.isArabic) "المتغير المستقل" else "Independent Variable") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = dv, onValueChange = { dv = it }, label = { Text(if (strings.isArabic) "المتغير التابع" else "Dependent Variable") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = hyp, onValueChange = { hyp = it }, label = { Text(if (strings.isArabic) "الفرضية القابلة للاختبار" else "Falsifiable Hypothesis") }, modifier = Modifier.fillMaxWidth())
             Button(
-                onClick = {
-                    val summary = "IV: $independentVar | DV: $dependentVar | H1: $hypothesis"
-                    onSave("Research Hypothesis Draft", summary, completeness.coerceIn(50, 100))
-                },
-                enabled = independentVar.isNotBlank() && dependentVar.isNotBlank() && hypothesis.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("save_research_experiment_button")
+                onClick = { onSave("Research Hypothesis", "IV: $iv | DV: $dv | H1: $hyp", score) },
+                enabled = iv.isNotBlank() && dv.isNotBlank() && hyp.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             ) {
                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(strings.saveExperiment)
             }
-        }
-    }
-}
-
-@Composable
-private fun MetricChip(label: String, value: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         }
     }
 }

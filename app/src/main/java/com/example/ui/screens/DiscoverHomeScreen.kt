@@ -29,12 +29,17 @@ import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
@@ -48,8 +53,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -78,11 +85,15 @@ import com.example.core.AppStrings
 import com.example.core.advancedStringsFor
 import com.example.core.localizedSubtitle
 import com.example.core.localizedTitle
+import com.example.model.AppAnnouncement
+import com.example.model.CurriculumExamPrep
+import com.example.model.CurriculumModule
 import com.example.model.LessonCatalogItem
 import com.example.model.LessonProgress
 import com.example.model.MentorCheckIn
 import com.example.model.NovaCatalog
 import com.example.model.NovaWorld
+import com.example.model.PracticeRecord
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.UserAvatarView
@@ -115,6 +126,19 @@ fun DiscoverHomeScreen(
     onOpenTeachNova: () -> Unit,
     onOpenSpacedRadar: () -> Unit,
     onOpenDebateArena: () -> Unit,
+    curriculaState: UiState<List<CurriculumModule>> = UiState.Idle,
+    recordsState: UiState<List<PracticeRecord>> = UiState.Idle,
+    selectedAcademicYear: String? = null,
+    selectedGradeOrLevel: String? = null,
+    selectedSubject: String? = null,
+    examPrepState: UiState<CurriculumExamPrep> = UiState.Idle,
+    onSelectAcademicScope: (year: String?, grade: String?, subject: String?) -> Unit = { _, _, _ -> },
+    onStudyCurriculumUnitWithNova: (CurriculumModule) -> Unit = {},
+    onStartCurriculumQuiz: (NovaWorld, String, String) -> Unit = { _, _, _ -> },
+    onSpeakText: (String, String) -> Unit = { _, _ -> },
+    onGenerateExamPrep: (year: String, grade: String, subject: String, book: String, syllabus: String) -> Unit = { _, _, _, _, _ -> },
+    onDismissExamPrep: () -> Unit = {},
+    announcement: AppAnnouncement? = null,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -145,6 +169,37 @@ fun DiscoverHomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (announcement != null && announcement.active) {
+            val annText = if (strings.isArabic) {
+                announcement.messageAr.ifBlank { announcement.messageEn }
+            } else {
+                announcement.messageEn.ifBlank { announcement.messageAr }
+            }
+            if (annText.isNotBlank()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Campaign, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                            Text(
+                                text = annText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Learner Summary + Hero Card
         item {
             Card(
@@ -461,6 +516,31 @@ fun DiscoverHomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // School & University Cascading Academic Curriculum Selector + Stored Books
+        if (selectedWorld == NovaWorld.SCHOOL || selectedWorld == NovaWorld.UNIVERSITY) {
+            item {
+                val allCurricula = (curriculaState as? UiState.Success)?.data.orEmpty()
+                val practiceRecords = (recordsState as? UiState.Success)?.data.orEmpty()
+                AcademicCurriculumExplorerSection(
+                    isArabic = strings.isArabic,
+                    selectedWorld = selectedWorld,
+                    curriculaLoading = curriculaState is UiState.Loading,
+                    worldCurricula = allCurricula.filter { it.world == selectedWorld.name },
+                    practiceRecords = practiceRecords,
+                    selectedAcademicYear = selectedAcademicYear,
+                    selectedGradeOrLevel = selectedGradeOrLevel,
+                    selectedSubject = selectedSubject,
+                    examPrepState = examPrepState,
+                    onSelectAcademicScope = onSelectAcademicScope,
+                    onStudyUnitWithNova = onStudyCurriculumUnitWithNova,
+                    onStartCurriculumQuiz = onStartCurriculumQuiz,
+                    onSpeakText = onSpeakText,
+                    onGenerateExamPrep = onGenerateExamPrep,
+                    onDismissExamPrep = onDismissExamPrep
+                )
             }
         }
 
@@ -820,6 +900,466 @@ private fun ArenaLaunchCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AcademicCurriculumExplorerSection(
+    isArabic: Boolean,
+    selectedWorld: NovaWorld,
+    curriculaLoading: Boolean,
+    worldCurricula: List<CurriculumModule>,
+    practiceRecords: List<PracticeRecord>,
+    selectedAcademicYear: String?,
+    selectedGradeOrLevel: String?,
+    selectedSubject: String?,
+    examPrepState: UiState<CurriculumExamPrep>,
+    onSelectAcademicScope: (year: String?, grade: String?, subject: String?) -> Unit,
+    onStudyUnitWithNova: (CurriculumModule) -> Unit,
+    onStartCurriculumQuiz: (NovaWorld, String, String) -> Unit,
+    onSpeakText: (String, String) -> Unit,
+    onGenerateExamPrep: (year: String, grade: String, subject: String, book: String, syllabus: String) -> Unit,
+    onDismissExamPrep: () -> Unit
+) {
+    val isSchool = selectedWorld == NovaWorld.SCHOOL
+    val years = remember(worldCurricula) {
+        worldCurricula.map { it.academicYear }.distinct()
+    }
+    val activeYear = selectedAcademicYear?.takeIf { it in years } ?: years.firstOrNull()
+
+    val grades = remember(worldCurricula, activeYear) {
+        worldCurricula
+            .filter { activeYear == null || it.academicYear == activeYear }
+            .map { it.gradeOrLevel }
+            .distinct()
+    }
+    val activeGrade = selectedGradeOrLevel?.takeIf { it in grades } ?: grades.firstOrNull()
+
+    val subjects = remember(worldCurricula, activeYear, activeGrade) {
+        worldCurricula
+            .filter {
+                (activeYear == null || it.academicYear == activeYear) &&
+                    (activeGrade == null || it.gradeOrLevel == activeGrade)
+            }
+            .map { it.subjectName }
+            .distinct()
+    }
+    val activeSubject = selectedSubject?.takeIf { it in subjects } ?: subjects.firstOrNull()
+
+    val matchingUnits = remember(worldCurricula, activeYear, activeGrade, activeSubject) {
+        worldCurricula.filter {
+            (activeYear == null || it.academicYear == activeYear) &&
+                (activeGrade == null || it.gradeOrLevel == activeGrade) &&
+                (activeSubject == null || it.subjectName == activeSubject)
+        }.sortedBy { it.orderIndex }
+    }
+
+    val isStrictlyLocked = !selectedSubject.isNullOrBlank() && selectedSubject == activeSubject
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth().testTag("curriculum_explorer_card")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text(
+                            text = if (isSchool) {
+                                if (isArabic) "بوابة المناهج والكتب المدرسية" else "School Curriculum & Textbooks"
+                            } else {
+                                if (isArabic) "بوابة المناهج والمقررات الجامعية" else "University Syllabi & Textbooks"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "اختر السنة والفصل والمادة ليقيد المرشد شرحه واختباراته بالمنهج فقط"
+                            } else {
+                                "Pick your year, grade/semester & subject — Nova stays 100% locked inside it"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (curriculaLoading && worldCurricula.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                }
+            } else if (worldCurricula.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Text(
+                        text = if (isArabic) {
+                            "لم يقم مدير المنصة بتخزين مناهج أو كتب لهذه المرحلة بعد. يمكن للمدير إضافتها من الملف الشخصي ← لوحة تحكم مدير المنصة ← المناهج."
+                        } else {
+                            "No textbooks stored yet for ${selectedWorld.titleEn}. Admin can add years, grades, and books from Profile -> Admin Console -> Curricula."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                // Step 1: Academic Year
+                Text(
+                    text = if (isArabic) "1. السنة الدراسية" else "1. Academic Year",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    years.forEach { yr ->
+                        FilterChip(
+                            selected = yr == activeYear,
+                            onClick = {
+                                val nextGrades = worldCurricula.filter { it.academicYear == yr }.map { it.gradeOrLevel }.distinct()
+                                val firstG = nextGrades.firstOrNull()
+                                val firstS = worldCurricula.firstOrNull { it.academicYear == yr && it.gradeOrLevel == firstG }?.subjectName
+                                onSelectAcademicScope(yr, firstG, firstS)
+                            },
+                            label = { Text(yr) }
+                        )
+                    }
+                }
+
+                // Step 2: Grade or University Level/Semester
+                if (grades.isNotEmpty()) {
+                    Text(
+                        text = if (isSchool) {
+                            if (isArabic) "2. الصف / الفصل الدراسي" else "2. Grade / Class"
+                        } else {
+                            if (isArabic) "2. المستوى / الفصل الجامعي" else "2. Academic Level / Semester"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        grades.forEach { gr ->
+                            FilterChip(
+                                selected = gr == activeGrade,
+                                onClick = {
+                                    val firstS = worldCurricula.firstOrNull {
+                                        (activeYear == null || it.academicYear == activeYear) && it.gradeOrLevel == gr
+                                    }?.subjectName
+                                    onSelectAcademicScope(activeYear, gr, firstS)
+                                },
+                                label = { Text(gr) }
+                            )
+                        }
+                    }
+                }
+
+                // Step 3: Subject
+                if (subjects.isNotEmpty()) {
+                    Text(
+                        text = if (isArabic) "3. المادة والكتاب المعتمد" else "3. Subject & Textbook",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        subjects.forEach { sub ->
+                            FilterChip(
+                                selected = sub == activeSubject && isStrictlyLocked,
+                                onClick = {
+                                    onSelectAcademicScope(activeYear, activeGrade, sub)
+                                },
+                                label = { Text(sub) },
+                                modifier = Modifier.testTag("curriculum_subject_chip_$sub")
+                            )
+                        }
+                    }
+                }
+
+                // Lock Banner or Lock CTA
+                if (activeYear != null && activeGrade != null && activeSubject != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isStrictlyLocked) ForestGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = if (isStrictlyLocked) ForestGreen else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isStrictlyLocked) {
+                                        if (isArabic) "نوفا مقيد الآن بهذا المنهج فقط: $activeGrade • $activeSubject"
+                                        else "Nova locked strictly to: $activeGrade • $activeSubject"
+                                    } else {
+                                        if (isArabic) "اضغط المادة أو الزر لتقييد نوفا بهذا المنهج فقط"
+                                        else "Tap to lock Nova strictly to $activeGrade • $activeSubject"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (!isStrictlyLocked) {
+                                FilledTonalButton(
+                                    onClick = { onSelectAcademicScope(activeYear, activeGrade, activeSubject) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("lock_curriculum_scope_button")
+                                ) {
+                                    Text(if (isArabic) "قفل المنهج" else "Lock Scope")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Readiness Progress + AI Exam Prep Pack
+                if (matchingUnits.isNotEmpty() && activeYear != null && activeGrade != null && activeSubject != null) {
+                    val studiedCount = matchingUnits.count { unit ->
+                        practiceRecords.any { rec ->
+                            rec.title.contains(unit.unitOrChapter, ignoreCase = true) ||
+                                rec.title.contains(unit.subjectName, ignoreCase = true)
+                        }
+                    }
+                    val readinessRatio = (studiedCount.toFloat() / matchingUnits.size.toFloat()).coerceIn(0f, 1f)
+                    val readinessPct = (readinessRatio * 100).toInt()
+                    val booksCombined = matchingUnits.map { it.textbookTitle }.distinct().joinToString(" / ")
+                    val syllabusCombined = matchingUnits.joinToString("\n") { "[${it.unitOrChapter}] ${it.syllabusContent}" }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isArabic) "جاهزية وإنجاز المنهج ($studiedCount/${matchingUnits.size} وحدات)"
+                                else "Curriculum Readiness ($studiedCount/${matchingUnits.size} units)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "$readinessPct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { readinessRatio },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp))
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            onGenerateExamPrep(activeYear, activeGrade, activeSubject, booksCombined, syllabusCombined)
+                        },
+                        enabled = examPrepState !is UiState.Loading,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("generate_exam_prep_button")
+                    ) {
+                        if (examPrepState is UiState.Loading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isArabic) "جاري إعداد ملخص الامتحان من كتابك..." else "Building syllabus-locked Exam Pack...")
+                        } else {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isArabic) "توليد ملخص الامتحان الذكي من هذا المنهج" else "Generate AI Exam Revision Pack (Syllabus-Locked)")
+                        }
+                    }
+
+                    when (examPrepState) {
+                        is UiState.Success -> {
+                            val prep = examPrepState.data
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = prep.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Row {
+                                            IconButton(
+                                                onClick = {
+                                                    val spoken = "${prep.title}. ${prep.keyFormulasOrConcepts.joinToString(". ")}. ${prep.examTip}"
+                                                    onSpeakText("exam_prep_read", spoken)
+                                                },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(Icons.Rounded.VolumeUp, contentDescription = "Listen")
+                                            }
+                                            IconButton(
+                                                onClick = onDismissExamPrep,
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Close")
+                                            }
+                                        }
+                                    }
+                                    prep.keyFormulasOrConcepts.forEach { concept ->
+                                        Text("• $concept", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (prep.rapidQaPairs.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        prep.rapidQaPairs.forEachIndexed { idx, (q, a) ->
+                                            Text(
+                                                text = "${idx + 1}) $q",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(text = a, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    if (prep.examTip.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.tertiaryContainer
+                                        ) {
+                                            Text(
+                                                text = "💡 ${prep.examTip}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        is UiState.Error -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Text(
+                                    text = examPrepState.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                        else -> {}
+                    }
+
+                    // Stored Textbook Units
+                    matchingUnits.forEach { unit ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth().testTag("curriculum_unit_card_${unit.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "📖 ${unit.textbookTitle}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = unit.unitOrChapter,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = unit.syllabusContent,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Button(
+                                        onClick = { onStudyUnitWithNova(unit) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("study_unit_nova_${unit.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isArabic) "ادرس مع نوفا صوتياً" else "Study with Nova Voice")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            val scopeText = "Year: ${unit.academicYear} | Grade/Level: ${unit.gradeOrLevel} | Subject: ${unit.subjectName} | Book: ${unit.textbookTitle} | Unit: ${unit.unitOrChapter}\nSyllabus: ${unit.syllabusContent}"
+                                            onStartCurriculumQuiz(
+                                                selectedWorld,
+                                                "${unit.subjectName} - ${unit.unitOrChapter}",
+                                                scopeText
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("quiz_unit_nova_${unit.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Quiz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isArabic) "اختبار المنهج" else "Curriculum Quiz")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            onSpeakText("unit_${unit.id}", "${unit.unitOrChapter}. ${unit.syllabusContent}")
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (isArabic) "استمع" else "Listen")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
