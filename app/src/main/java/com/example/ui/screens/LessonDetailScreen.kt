@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +60,10 @@ fun LessonDetailScreen(
     strings: AppStrings,
     lesson: LessonCatalogItem,
     progress: LessonProgress?,
+    isSpeaking: Boolean,
+    speakingId: String?,
+    onEnterLesson: () -> Unit,
+    onSpeakOrStopLesson: (utteranceId: String, text: String) -> Unit,
     onBack: () -> Unit,
     onToggleCompleted: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -68,9 +75,15 @@ fun LessonDetailScreen(
 ) {
     BackHandler { onBack() }
 
+    LaunchedEffect(lesson.id) {
+        onEnterLesson()
+    }
+
     val title = if (strings.isArabic) lesson.titleAr else lesson.titleEn
     val subject = if (strings.isArabic) lesson.subjectAr else lesson.subjectEn
     val body = if (strings.isArabic) lesson.bodyAr else lesson.bodyEn
+    val lessonAudioId = "lesson_body_${lesson.id}"
+    val speakingThis = isSpeaking && speakingId == lessonAudioId
     var notesText by remember(lesson.id, progress?.notes) {
         mutableStateOf(progress?.notes.orEmpty())
     }
@@ -114,18 +127,32 @@ fun LessonDetailScreen(
                 }
             }
 
-            IconButton(
-                onClick = onToggleBookmark,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("lesson_detail_bookmark_button")
-            ) {
-                Icon(
-                    imageVector = if (progress?.bookmarked == true) Icons.Rounded.Bookmark
-                    else Icons.Rounded.BookmarkBorder,
-                    contentDescription = strings.bookmarkOffline,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { onSpeakOrStopLesson(lessonAudioId, "$title. $body") },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lesson_speak_button")
+                ) {
+                    Icon(
+                        imageVector = if (speakingThis) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                        contentDescription = if (speakingThis) strings.stopVoice else strings.listenToNova,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                IconButton(
+                    onClick = onToggleBookmark,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("lesson_detail_bookmark_button")
+                ) {
+                    Icon(
+                        imageVector = if (progress?.bookmarked == true) Icons.Rounded.Bookmark
+                        else Icons.Rounded.BookmarkBorder,
+                        contentDescription = strings.bookmarkOffline,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 

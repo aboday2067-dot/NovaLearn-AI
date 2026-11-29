@@ -103,7 +103,23 @@ data class AppStrings(
     val close: String,
     val retry: String,
     val cancel: String,
-    val delete: String
+    val delete: String,
+    val novaWelcomeTitle: String,
+    val novaWelcomeSubtitle: String,
+    val novaWelcomeSpeakBtn: String,
+    val novaWelcomeStopBtn: String,
+    val novaStartWithMentor: String,
+    val novaExploreLessons: String,
+    val novaAutoVoiceLabel: String,
+    val listenToNova: String,
+    val stopVoice: String,
+    val novaFollowUpHeader: String,
+    val novaFollowUpContinue: String,
+    val novaFollowUpQuiz: String,
+    val novaFollowUpChat: String,
+    val chipQuizMe: String,
+    val chipShareIdea: String,
+    val chipReviewProgress: String
 )
 
 fun stringsFor(language: String): AppStrings {
@@ -208,7 +224,23 @@ fun stringsFor(language: String): AppStrings {
             close = "إغلاق",
             retry = "إعادة المحاولة",
             cancel = "إلغاء",
-            delete = "حذف"
+            delete = "حذف",
+            novaWelcomeTitle = "أهلاً بك يا بطل في NovaLearn AI!",
+            novaWelcomeSubtitle = "أنا نوفا، معلمتك وصديقتك الذكية — سأتابع معك كل دروسك وأفكارك وأختبرك خطوة بخطوة.",
+            novaWelcomeSpeakBtn = "استمع لنوفا",
+            novaWelcomeStopBtn = "إيقاف الصوت",
+            novaStartWithMentor = "تحدث مع نوفا الآن",
+            novaExploreLessons = "ابدأ الدرس التالي",
+            novaAutoVoiceLabel = "صوت نوفا التلقائي",
+            listenToNova = "استمع",
+            stopVoice = "إيقاف",
+            novaFollowUpHeader = "متابعة نوفا معك (أستاذك وصديقك)",
+            novaFollowUpContinue = "تابع الدرس",
+            novaFollowUpQuiz = "اختبرني",
+            novaFollowUpChat = "شارك نوفا",
+            chipQuizMe = "اختبرني بسؤال الآن",
+            chipShareIdea = "لدي فكرة أشاركها معك",
+            chipReviewProgress = "راجع معي تقدمي ودروسي"
         )
     } else {
         AppStrings(
@@ -310,7 +342,23 @@ fun stringsFor(language: String): AppStrings {
             close = "Close",
             retry = "Retry",
             cancel = "Cancel",
-            delete = "Delete"
+            delete = "Delete",
+            novaWelcomeTitle = "Welcome to NovaLearn AI!",
+            novaWelcomeSubtitle = "I'm Nova, your AI teacher and study friend — I'll follow every lesson with you, share ideas, and quiz you.",
+            novaWelcomeSpeakBtn = "Hear Nova",
+            novaWelcomeStopBtn = "Stop Voice",
+            novaStartWithMentor = "Talk with Nova",
+            novaExploreLessons = "Start Next Lesson",
+            novaAutoVoiceLabel = "Nova Auto-Voice",
+            listenToNova = "Listen",
+            stopVoice = "Stop",
+            novaFollowUpHeader = "Nova's Teacher & Friend Check-In",
+            novaFollowUpContinue = "Next Lesson",
+            novaFollowUpQuiz = "Quiz Me",
+            novaFollowUpChat = "Brainstorm",
+            chipQuizMe = "Quiz me right now",
+            chipShareIdea = "Let's brainstorm my idea",
+            chipReviewProgress = "Review my lessons & progress"
         )
     }
 }

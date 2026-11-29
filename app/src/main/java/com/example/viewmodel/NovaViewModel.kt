@@ -11,8 +11,10 @@ import com.example.model.CommunityPost
 import com.example.model.ConfusionHelp
 import com.example.model.ExplainEvaluation
 import com.example.model.LabType
+import com.example.model.LearnerFollowUpContext
 import com.example.model.LessonCatalogItem
 import com.example.model.LessonProgress
+import com.example.model.MentorCheckIn
 import com.example.model.NovaCatalog
 import com.example.model.NovaChatMessage
 import com.example.model.NovaNote
@@ -39,6 +41,12 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "NovaViewModel"
 private const val STOP_TIMEOUT_MS = 5000L
+
+data class SpeakRequest(
+    val text: String,
+    val isArabic: Boolean,
+    val utteranceId: String
+)
 
 class NovaViewModel(
     private val repository: NovaFirestoreRepository,
@@ -116,6 +124,18 @@ class NovaViewModel(
     private val _feedbackMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val feedbackMessage: SharedFlow<String> = _feedbackMessage.asSharedFlow()
 
+    private val _speakRequests = MutableSharedFlow<SpeakRequest>(extraBufferCapacity = 8)
+    val speakRequests: SharedFlow<SpeakRequest> = _speakRequests.asSharedFlow()
+
+    private val _showWelcomeDialog = MutableStateFlow(false)
+    val showWelcomeDialog: StateFlow<Boolean> = _showWelcomeDialog.asStateFlow()
+
+    private val _mentorCheckIn = MutableStateFlow<MentorCheckIn?>(null)
+    val mentorCheckIn: StateFlow<MentorCheckIn?> = _mentorCheckIn.asStateFlow()
+
+    private val _isRefreshingCheckIn = MutableStateFlow(false)
+    val isRefreshingCheckIn: StateFlow<Boolean> = _isRefreshingCheckIn.asStateFlow()
+
     init {
         viewModelScope.launch {
             val local = prefsManager.preferencesFlow.first()
@@ -125,6 +145,36 @@ class NovaViewModel(
                 themeMode = local.themeMode,
                 novaLiteMode = local.novaLiteMode
             )
+
+            val isArabic = local.language == "ar"
+            val initialContext = buildFollowUpContext(isArabic)
+            val fallbackCheckIn = NovaAiService.buildInstantFallbackCheckIn(initialContext, isArabic)
+            _mentorCheckIn.value = fallbackCheckIn
+
+            if (!local.welcomedUids.contains(currentUserId)) {
+                prefsManager.markUserWelcomed(currentUserId)
+                _showWelcomeDialog.value = true
+                _selectedRole.value = NovaRole.PARTNER
+                val openingMsg = "${fallbackCheckIn.greetingMessage}\n\n${fallbackCheckIn.lessonFollowUpTip}\n\n${fallbackCheckIn.friendlyPrompt}"
+                _chatMessages.value = listOf(
+                    NovaChatMessage(
+                        id = "welcome_${System.currentTimeMillis()}",
+                        isUser = false,
+                        text = openingMsg,
+                        role = NovaRole.PARTNER
+                    )
+                )
+                if (local.novaAutoVoice) {
+                    _speakRequests.tryEmit(
+                        SpeakRequest(
+                            text = "${fallbackCheckIn.greetingMessage} ${fallbackCheckIn.friendlyPrompt}",
+                            isArabic = isArabic,
+                            utteranceId = "nova_welcome"
+                        )
+                    )
+                }
+            }
+            refreshMentorCheckIn(isArabic)
         }
         // Keep local DataStore synced with Firestore profile settings when profile loads
         viewModelScope.launch {
@@ -134,8 +184,98 @@ class NovaViewModel(
                     prefsManager.setLanguage(p.preferredLanguage)
                     prefsManager.setThemeMode(p.themeMode)
                     prefsManager.setNovaLiteMode(p.novaLiteMode)
+                    if (_mentorCheckIn.value == null) {
+                        _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(
+                            buildFollowUpContext(p.preferredLanguage == "ar"),
+                            p.preferredLanguage == "ar"
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    fun buildFollowUpContext(isArabic: Boolean): LearnerFollowUpContext {
+        val profile = (profileState.value as? UiState.Success)?.data
+        val progressList = (lessonProgressState.value as? UiState.Success)?.data.orEmpty()
+        val records = (practiceRecordsState.value as? UiState.Success)?.data.orEmpty()
+        val progressMap = progressList.associateBy { it.lessonId }
+
+        val completedLessons = NovaCatalog.lessons.filter { progressMap[it.id]?.completed == true }
+        val remainingLessons = NovaCatalog.lessons.filter { progressMap[it.id]?.completed != true }
+        val nextLesson = remainingLessons.firstOrNull { it.world == _selectedWorld.value }
+            ?: remainingLessons.firstOrNull()
+        val bookmarked = NovaCatalog.lessons.filter { progressMap[it.id]?.bookmarked == true }
+        val lowScoreTopics = records
+            .filter { it.score < 75L }
+            .map { it.title }
+            .distinct()
+            .take(3)
+        val recentSummary = if (records.isEmpty()) {
+            if (isArabic) "لا توجد اختبارات أو تجارب مسجلة بعد" else "No quizzes or lab records yet"
+        } else {
+            records.take(3).joinToString(" | ") { "${it.title}: ${it.score}%" }
+        }
+        val learnerName = profile?.displayName?.ifBlank { defaultDisplayName } ?: defaultDisplayName
+
+        return LearnerFollowUpContext(
+            learnerName = learnerName,
+            xpPoints = profile?.xpPoints ?: 25L,
+            streakDays = profile?.streakDays ?: 1L,
+            completedCount = completedLessons.size,
+            totalLessons = NovaCatalog.lessons.size,
+            completedLessonTitles = completedLessons.map { if (isArabic) it.titleAr else it.titleEn },
+            remainingLessonTitles = remainingLessons.map { if (isArabic) it.titleAr else it.titleEn },
+            nextLessonId = nextLesson?.id,
+            nextLessonTitle = nextLesson?.let { if (isArabic) it.titleAr else it.titleEn },
+            bookmarkedTitles = bookmarked.map { if (isArabic) it.titleAr else it.titleEn },
+            recentPracticeSummary = recentSummary,
+            needsReviewTopics = lowScoreTopics
+        )
+    }
+
+    fun refreshMentorCheckIn(isArabic: Boolean) {
+        val ctx = buildFollowUpContext(isArabic)
+        if (_mentorCheckIn.value == null) {
+            _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(ctx, isArabic)
+        }
+        if (_isRefreshingCheckIn.value) return
+        viewModelScope.launch {
+            _isRefreshingCheckIn.value = true
+            try {
+                val aiCheckIn = aiService.generateMentorCheckIn(ctx, _selectedWorld.value, isArabic)
+                if (aiCheckIn.greetingMessage.isNotBlank()) {
+                    _mentorCheckIn.value = aiCheckIn
+                }
+            } catch (_: Exception) {
+                _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(ctx, isArabic)
+            } finally {
+                _isRefreshingCheckIn.value = false
+            }
+        }
+    }
+
+    fun dismissWelcomeDialog() {
+        _showWelcomeDialog.value = false
+    }
+
+    fun openWelcomeDialogAndSpeak(isArabic: Boolean) {
+        val ctx = buildFollowUpContext(isArabic)
+        val checkIn = _mentorCheckIn.value ?: NovaAiService.buildInstantFallbackCheckIn(ctx, isArabic)
+        _mentorCheckIn.value = checkIn
+        _showWelcomeDialog.value = true
+        _speakRequests.tryEmit(
+            SpeakRequest(
+                text = "${checkIn.greetingMessage} ${checkIn.lessonFollowUpTip} ${checkIn.friendlyPrompt}",
+                isArabic = isArabic,
+                utteranceId = "nova_welcome_replay"
+            )
+        )
+    }
+
+    fun toggleAutoVoice(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setNovaAutoVoice(enabled)
         }
     }
 
@@ -164,10 +304,16 @@ class NovaViewModel(
 
     fun toggleLanguage(currentLang: String) {
         val next = if (currentLang == "ar") "en" else "ar"
+        val nextArabic = next == "ar"
+        _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(
+            buildFollowUpContext(nextArabic),
+            nextArabic
+        )
         viewModelScope.launch {
             prefsManager.setLanguage(next)
             repository.updatePreferencesOnly(preferredLanguage = next)
         }
+        refreshMentorCheckIn(nextArabic)
     }
 
     fun setThemeMode(mode: String) {
@@ -206,7 +352,9 @@ class NovaViewModel(
         _isChatStreaming.value = true
 
         val currentProfile = (profileState.value as? UiState.Success)?.data
+        val followUp = buildFollowUpContext(isArabic)
         viewModelScope.launch {
+            var finalReplyText = ""
             try {
                 aiService.streamNovaCompanion(
                     userPrompt = trimmed,
@@ -215,9 +363,11 @@ class NovaViewModel(
                     world = _selectedWorld.value,
                     topic = _activeTopic.value,
                     profile = currentProfile,
+                    followUp = followUp,
                     isArabic = isArabic,
                     novaLite = novaLite
                 ).collect { fullText ->
+                    finalReplyText = fullText
                     _chatMessages.value = _chatMessages.value.map { msg ->
                         if (msg.id == assistantId) msg.copy(text = fullText, isStreaming = true) else msg
                     }
@@ -226,6 +376,10 @@ class NovaViewModel(
                     if (msg.id == assistantId) msg.copy(isStreaming = false) else msg
                 }
                 repository.awardXp(5L)
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice && finalReplyText.isNotBlank()) {
+                    _speakRequests.tryEmit(SpeakRequest(finalReplyText, isArabic, assistantId))
+                }
             } catch (e: Exception) {
                 val friendly = NovaAiService.mapFriendlyError(e, isArabic)
                 _chatError.value = friendly
@@ -277,6 +431,25 @@ class NovaViewModel(
                     summary = eval.nextStep.ifBlank { eval.strengths.firstOrNull() ?: "Explain It Back completed" },
                     score = eval.masteryScore
                 )
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val spoken = if (isArabic) {
+                        buildString {
+                            append("تقييم فهمك لموضوع $topic هو ${eval.masteryScore} بالمئة. ")
+                            eval.strengths.firstOrNull()?.let { append("نقطة القوة: $it. ") }
+                            eval.clarifyPoints.firstOrNull()?.let { append("لتثبيت الفهم: $it. ") }
+                            if (eval.nextStep.isNotBlank()) append("الخطوة التالية: ${eval.nextStep}")
+                        }
+                    } else {
+                        buildString {
+                            append("Your comprehension score on $topic is ${eval.masteryScore} percent. ")
+                            eval.strengths.firstOrNull()?.let { append("Strength: $it. ") }
+                            eval.clarifyPoints.firstOrNull()?.let { append("To sharpen it: $it. ") }
+                            if (eval.nextStep.isNotBlank()) append("Next step: ${eval.nextStep}")
+                        }
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "explain_${System.currentTimeMillis()}"))
+                }
             } catch (e: Exception) {
                 _explainState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
             }
@@ -298,6 +471,15 @@ class NovaViewModel(
                     isArabic = isArabic
                 )
                 _confusionState.value = UiState.Success(help)
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val spoken = if (isArabic) {
+                        "لا تقلق، إليك التوضيح البسيط: ${help.simpleAnalogy}. ${help.labTip}"
+                    } else {
+                        "Don't worry, here is a simple analogy: ${help.simpleAnalogy}. ${help.labTip}"
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(spoken, isArabic, "confusion_${System.currentTimeMillis()}"))
+                }
             } catch (e: Exception) {
                 _confusionState.value = UiState.Error(NovaAiService.mapFriendlyError(e, isArabic))
             }
@@ -331,6 +513,24 @@ class NovaViewModel(
             )
             if (res.isSuccess) {
                 _feedbackMessage.tryEmit(if (isArabic) "تم تسجيل النتيجة (+15 XP)" else "Challenge score saved (+15 XP)")
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val followUp = if (isArabic) {
+                        if (scorePercent >= 75) {
+                            "نتيجة رائعة في تحدي $topic: $scorePercent بالمئة! مستواك يتقدم بسرعة، هل نجرب تحدياً أعلى أم ننتقل للدرس التالي؟"
+                        } else {
+                            "أحسنت المحاولة في تحدي $topic بنتيجة $scorePercent بالمئة! أنصحك بمراجعة سريعة أو سؤالي عن النقاط الصعبة لنصل معاً للإتقان الكامل."
+                        }
+                    } else {
+                        if (scorePercent >= 75) {
+                            "Great job on the $topic challenge with $scorePercent percent! Ready for the next lesson or a deeper topic?"
+                        } else {
+                            "Nice effort on $topic with $scorePercent percent! Let's review the tricky parts together so you nail it next round."
+                        }
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(followUp, isArabic, "challenge_done_${System.currentTimeMillis()}"))
+                }
+                refreshMentorCheckIn(isArabic)
             }
         }
     }
@@ -341,11 +541,12 @@ class NovaViewModel(
 
     fun toggleLessonCompleted(lesson: LessonCatalogItem, existing: LessonProgress?, isArabic: Boolean) {
         val nextCompleted = !(existing?.completed ?: false)
+        val lessonTitle = if (isArabic) lesson.titleAr else lesson.titleEn
         viewModelScope.launch {
             val res = repository.upsertLessonProgress(
                 lessonId = lesson.id,
                 world = lesson.world,
-                title = if (isArabic) lesson.titleAr else lesson.titleEn,
+                title = lessonTitle,
                 completed = nextCompleted,
                 bookmarked = existing?.bookmarked ?: false,
                 masteryScore = if (nextCompleted) maxOf(existing?.masteryScore?.toInt() ?: 0, 85) else (existing?.masteryScore?.toInt() ?: 0),
@@ -354,6 +555,16 @@ class NovaViewModel(
             if (res.isSuccess && nextCompleted) {
                 repository.awardXp(20L)
                 _feedbackMessage.tryEmit(if (isArabic) "أحسنت! تم إتمام الدرس (+20 XP)" else "Lesson completed! (+20 XP)")
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val praise = if (isArabic) {
+                        "أحسنت يا بطل! أتممت درس $lessonTitle بنجاح. أنا فخورة بك! هل تحب أن أختبرك فيه أو ننتقل للدرس التالي؟"
+                    } else {
+                        "Awesome job! You completed $lessonTitle! Want me to quiz you on it or move to the next lesson?"
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(praise, isArabic, "lesson_done_${lesson.id}"))
+                }
+                refreshMentorCheckIn(isArabic)
             }
         }
     }
@@ -401,6 +612,29 @@ class NovaViewModel(
         }
     }
 
+    fun announceLessonEntry(lesson: LessonCatalogItem, isCompleted: Boolean, isArabic: Boolean) {
+        viewModelScope.launch {
+            val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+            if (!autoVoice) return@launch
+            val title = if (isArabic) lesson.titleAr else lesson.titleEn
+            val summary = if (isArabic) lesson.summaryAr else lesson.summaryEn
+            val msg = if (isArabic) {
+                if (isCompleted) {
+                    "أنت تراجع درس $title. سبق وأتممته بنجاح، هل تحب أن نختبر تثبيتك له؟"
+                } else {
+                    "أهلاً بك في درس $title. $summary. أنا معك إن احتجت أي توضيح في أي خطوة!"
+                }
+            } else {
+                if (isCompleted) {
+                    "Reviewing $title! You already completed this lesson — want a quick refresher or quiz?"
+                } else {
+                    "Welcome to $title. $summary I'm right here if anything feels unclear!"
+                }
+            }
+            _speakRequests.tryEmit(SpeakRequest(msg, isArabic, "lesson_intro_${lesson.id}"))
+        }
+    }
+
     fun saveLabExperiment(
         world: NovaWorld,
         labType: LabType,
@@ -413,6 +647,15 @@ class NovaViewModel(
             val res = repository.savePracticeRecord(world, labType.name, title, summary, score)
             if (res.isSuccess) {
                 _feedbackMessage.tryEmit(if (isArabic) "تم حفظ التجربة في سجل الممارسة (+15 XP)" else "Practice record saved (+15 XP)")
+                val autoVoice = prefsManager.preferencesFlow.first().novaAutoVoice
+                if (autoVoice) {
+                    val msg = if (isArabic) {
+                        "تجربة موفقة في $title بنتيجة $score بالمئة! أحب طريقتك في الاستكشاف العملي."
+                    } else {
+                        "Awesome experiment in $title with a score of $score percent! Keep exploring hands-on."
+                    }
+                    _speakRequests.tryEmit(SpeakRequest(msg, isArabic, "lab_saved_${System.currentTimeMillis()}"))
+                }
             } else {
                 _feedbackMessage.tryEmit(res.exceptionOrNull()?.localizedMessage ?: "Failed to save record")
             }

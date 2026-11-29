@@ -221,6 +221,28 @@ data class ChallengeQuestion(
     val explanation: String
 )
 
+data class LearnerFollowUpContext(
+    val learnerName: String,
+    val xpPoints: Long,
+    val streakDays: Long,
+    val completedCount: Int,
+    val totalLessons: Int,
+    val completedLessonTitles: List<String>,
+    val remainingLessonTitles: List<String>,
+    val nextLessonId: String?,
+    val nextLessonTitle: String?,
+    val bookmarkedTitles: List<String>,
+    val recentPracticeSummary: String,
+    val needsReviewTopics: List<String>
+)
+
+data class MentorCheckIn(
+    val greetingMessage: String,
+    val lessonFollowUpTip: String,
+    val friendlyPrompt: String,
+    val suggestedStarter: String
+)
+
 sealed interface UiState<out T> {
     data object Idle : UiState<Nothing>
     data object Loading : UiState<Nothing>

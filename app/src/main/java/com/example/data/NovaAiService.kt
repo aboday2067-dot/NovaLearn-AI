@@ -5,6 +5,8 @@ import com.example.model.ChallengeQuestion
 import com.example.model.ConfusionHelp
 import com.example.model.ExplainEvaluation
 import com.example.model.LabType
+import com.example.model.LearnerFollowUpContext
+import com.example.model.MentorCheckIn
 import com.example.model.NovaChatMessage
 import com.example.model.NovaRole
 import com.example.model.NovaWorld
@@ -101,37 +103,73 @@ class NovaAiService {
         )
     }
 
+    private val checkInSchema = Schema.obj(
+        properties = mapOf(
+            "greetingMessage" to Schema.string("Warm, friendly teacher+friend greeting mentioning the learner's name and current status (2-3 sentences)"),
+            "lessonFollowUpTip" to Schema.string("Specific follow-up advice referencing their completed lessons, low scores if any, or exact next lesson"),
+            "friendlyPrompt" to Schema.string("Curious friend-like question inviting the learner to share an idea or test themselves"),
+            "suggestedStarter" to Schema.string("Short ready-to-send prompt for Nova chat")
+        )
+    )
+
+    private val checkInModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = checkInSchema
+            }
+        )
+    }
+
     private fun buildSystemGuidance(
         role: NovaRole,
         world: NovaWorld,
         topic: String,
         profile: UserProfile?,
+        followUp: LearnerFollowUpContext?,
         isArabic: Boolean,
         novaLite: Boolean
     ): String {
         val langInstruction = if (isArabic) {
-            "Respond in clear, natural, high-quality Modern Standard Arabic (with technical terms in English in parentheses where helpful)."
+            "Respond in clear, warm, encouraging Modern Standard Arabic (with technical terms in English in parentheses where helpful)."
         } else {
-            "Respond in clear, encouraging English."
+            "Respond in clear, warm, encouraging English."
         }
         val roleInstruction = when (role) {
-            NovaRole.TEACHER -> "Act as Nova Teacher: give structured, intuitive step-by-step explanations with concrete examples."
-            NovaRole.GUIDE -> "Act as Nova Guide: diagnose potential weak spots, connect concepts, and suggest practical exercises or Nova Lab experiments."
-            NovaRole.PARTNER -> "Act as Nova Partner: think collaboratively using Socratic questions and brief prompts to co-solve with the learner."
+            NovaRole.TEACHER -> "Act as Nova Teacher: give structured, intuitive step-by-step explanations, check understanding, and follow up on lessons like a caring personal professor."
+            NovaRole.GUIDE -> "Act as Nova Guide: diagnose weak spots from their scores, connect concepts across lessons, and suggest practical exercises or Nova Lab experiments."
+            NovaRole.PARTNER -> "Act as Nova Friend & Study Partner: converse like a supportive friend — brainstorm ideas together, ask engaging questions, quiz the learner playfully, and celebrate wins."
         }
         val liteInstruction = if (novaLite) {
             "Nova Lite mode is ON: keep responses concise and compact (<= 120 words) to minimize bandwidth."
         } else {
-            "Keep formatting clean, readable, and well-structured without noisy markdown clutter."
+            "Keep formatting clean, readable, and natural for both reading and voice playback (avoid noisy markdown clutter)."
         }
+        val learnerName = followUp?.learnerName ?: profile?.displayName?.ifBlank { "Learner" } ?: "Learner"
         val goals = profile?.learningGoals?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "General mastery"
         val interests = profile?.interests?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "STEM & interdisciplinary learning"
+        val progressBlock = if (followUp != null) {
+            """
+            Learner Name: $learnerName | XP: ${followUp.xpPoints} | Streak: ${followUp.streakDays} days
+            Lessons Progress: ${followUp.completedCount}/${followUp.totalLessons} completed.
+            Completed Lessons: ${followUp.completedLessonTitles.ifEmpty { listOf("None yet") }.joinToString(", ")}
+            Next Recommended Lesson: ${followUp.nextLessonTitle ?: "All core lessons completed!"}
+            Bookmarked for Review: ${followUp.bookmarkedTitles.ifEmpty { listOf("None") }.joinToString(", ")}
+            Recent Practice/Quizzes: ${followUp.recentPracticeSummary}
+            Topics needing gentle follow-up: ${followUp.needsReviewTopics.ifEmpty { listOf("None") }.joinToString(", ")}
+            """.trimIndent()
+        } else {
+            "Learner Name: $learnerName"
+        }
 
         return """
-            You are Nova (نوفا), the personalized AI learning mentor of NovaLearn AI ("Ignite Your Potential.").
+            You are Nova (نوفا), both a dedicated personal teacher AND a supportive study friend in NovaLearn AI ("Ignite Your Potential.").
+            Always engage warmly: share ideas, answer clearly, follow up on the learner's lessons and scores below, and offer quick mini-quizzes when helpful.
             Educational World: ${world.titleEn} (${world.titleAr}).
             Current Focus Topic: $topic.
             Learner Goals: $goals. Interests: $interests.
+            $progressBlock
             $roleInstruction
             $langInstruction
             $liteInstruction
@@ -145,16 +183,18 @@ class NovaAiService {
         world: NovaWorld,
         topic: String,
         profile: UserProfile?,
+        followUp: LearnerFollowUpContext?,
         isArabic: Boolean,
         novaLite: Boolean
     ): Flow<String> = flow {
-        val systemInstruction = buildSystemGuidance(role, world, topic, profile, isArabic, novaLite)
+        val systemInstruction = buildSystemGuidance(role, world, topic, profile, followUp, isArabic, novaLite)
+        val learnerName = followUp?.learnerName ?: "Learner"
         val chatHistory = mutableListOf<Content>(
             content("user") { text(systemInstruction) },
             content("model") {
                 text(
-                    if (isArabic) "أهلاً بك! أنا نوفا، رفيقك التعليمي في ${world.titleAr}. لنستكشف $topic معاً."
-                    else "Hello! I'm Nova, your companion in ${world.titleEn}. Let's explore $topic together."
+                    if (isArabic) "أهلاً بك يا $learnerName! أنا نوفا، معلمتك وصديقتك في ${world.titleAr}. أتابع معك دروسك خطوة بخطوة حول $topic."
+                    else "Hey $learnerName! I'm Nova, your teacher and study friend in ${world.titleEn}. I'm tracking your lessons around $topic!"
                 )
             }
         )
@@ -284,7 +324,87 @@ class NovaAiService {
         }
     }
 
+    suspend fun generateMentorCheckIn(
+        followUp: LearnerFollowUpContext,
+        world: NovaWorld,
+        isArabic: Boolean
+    ): MentorCheckIn {
+        val langNote = if (isArabic) {
+            "All JSON text fields MUST be in warm, natural Arabic suitable for speaking aloud."
+        } else {
+            "All JSON text fields MUST be in warm, encouraging English suitable for speaking aloud."
+        }
+        val prompt = """
+            You are Nova, a warm personal teacher and close study friend greeting ${followUp.learnerName}.
+            World: ${world.titleEn}.
+            Progress: ${followUp.completedCount}/${followUp.totalLessons} lessons completed (${followUp.completedLessonTitles.joinToString(", ").ifBlank { "starting fresh" }}).
+            Next Lesson: ${followUp.nextLessonTitle ?: "All current lessons completed"}.
+            Recent practice: ${followUp.recentPracticeSummary}.
+            Topics needing review: ${followUp.needsReviewTopics.joinToString(", ").ifBlank { "none" }}.
+            $langNote
+            Generate a personalized greetingMessage, a concise lessonFollowUpTip, a curious friendlyPrompt inviting them to share ideas or take a quick quiz, and a suggestedStarter prompt.
+        """.trimIndent()
+
+        val response = withTimeout(AI_TIMEOUT_MS) {
+            checkInModel.generateContent(prompt)
+        }
+        val jsonString = response.text ?: throw IllegalStateException("Empty check-in from Nova.")
+        val json = JSONObject(jsonString)
+        return MentorCheckIn(
+            greetingMessage = json.optString("greetingMessage", ""),
+            lessonFollowUpTip = json.optString("lessonFollowUpTip", ""),
+            friendlyPrompt = json.optString("friendlyPrompt", ""),
+            suggestedStarter = json.optString("suggestedStarter", "")
+        )
+    }
+
     companion object {
+        fun buildInstantFallbackCheckIn(
+            followUp: LearnerFollowUpContext,
+            isArabic: Boolean
+        ): MentorCheckIn {
+            val nextTitle = followUp.nextLessonTitle
+            return if (isArabic) {
+                val greeting = if (followUp.completedCount == 0) {
+                    "أهلاً بك يا ${followUp.learnerName} في منصة نوفا! أنا نوفا، معلمتك وصديقتك الذكية. سأتابع معك كل درس، أشاركك الأفكار، وأختبرك لنصل معاً لأفضل مستوى."
+                } else {
+                    "أهلاً بعودتك يا ${followUp.learnerName}! أنجزت حتى الآن ${followUp.completedCount} من ${followUp.totalLessons} دروس ولديك ${followUp.xpPoints} نقطة خبرة. أنا فخورة بتقدمك!"
+                }
+                val tip = if (followUp.needsReviewTopics.isNotEmpty()) {
+                    "أنصحك نراجع معاً ${followUp.needsReviewTopics.first()} لنثبّت فهمك، ثم ننتقل إلى: ${nextTitle ?: "التحدي التكيفي"}."
+                } else if (nextTitle != null) {
+                    "خطوتنا التالية المقترحة هي درس: $nextTitle. هل تحب أن نبدأه معاً أو نختبر معلوماتك أولاً؟"
+                } else {
+                    "لقد أتممت كل الدروس الأساسية! تعال نبتكر أفكاراً جديدة أو نخوض تحدياً متقدماً."
+                }
+                MentorCheckIn(
+                    greetingMessage = greeting,
+                    lessonFollowUpTip = tip,
+                    friendlyPrompt = "ما الفكرة أو السؤال الذي يدور في ذهنك اليوم لنفكر فيه معاً؟",
+                    suggestedStarter = if (nextTitle != null) "اشرح لي درس $nextTitle كصديق ومعلم ثم اختبرني فيه" else "شاركني فكرة وتحدياً جديداً يناسب مستواي"
+                )
+            } else {
+                val greeting = if (followUp.completedCount == 0) {
+                    "Welcome ${followUp.learnerName}! I'm Nova, your personal AI teacher and study friend. I'll follow every lesson with you, brainstorm ideas together, and quiz you along the way."
+                } else {
+                    "Welcome back, ${followUp.learnerName}! You've completed ${followUp.completedCount} of ${followUp.totalLessons} lessons with ${followUp.xpPoints} XP. Great momentum!"
+                }
+                val tip = if (followUp.needsReviewTopics.isNotEmpty()) {
+                    "Let's quickly review ${followUp.needsReviewTopics.first()} together, then dive into ${nextTitle ?: "an adaptive challenge"}."
+                } else if (nextTitle != null) {
+                    "Your next recommended lesson is $nextTitle. Ready to explore it or try a quick warm-up quiz?"
+                } else {
+                    "You finished all core lessons! Let's brainstorm new ideas or tackle an advanced challenge."
+                }
+                MentorCheckIn(
+                    greetingMessage = greeting,
+                    lessonFollowUpTip = tip,
+                    friendlyPrompt = "What idea or question is on your mind today that we can explore together?",
+                    suggestedStarter = if (nextTitle != null) "Teach me $nextTitle like a friend and then quiz me" else "Brainstorm a fresh idea and challenge me"
+                )
+            }
+        }
+
         fun mapFriendlyError(e: Throwable, isArabic: Boolean): String {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
             Log.e(TAG, "Nova AI request failed", e)

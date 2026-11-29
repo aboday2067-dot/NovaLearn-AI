@@ -28,7 +28,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +82,11 @@ fun NovaCompanionScreen(
     isStreaming: Boolean,
     chatError: String?,
     notesState: UiState<List<NovaNote>>,
+    autoVoiceEnabled: Boolean,
+    isSpeaking: Boolean,
+    speakingMessageId: String?,
+    onToggleAutoVoice: (Boolean) -> Unit,
+    onSpeakOrStopMessage: (msgId: String, text: String) -> Unit,
     onSelectRole: (NovaRole) -> Unit,
     onSendMessage: (String) -> Unit,
     onSaveNote: (topic: String, content: String) -> Unit,
@@ -109,13 +121,31 @@ fun NovaCompanionScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     items(NovaRole.entries) { role ->
                         FilterChip(
                             selected = role == selectedRole,
                             onClick = { onSelectRole(role) },
                             label = { Text(role.localizedTitle(strings.isArabic)) },
                             modifier = Modifier.testTag("nova_role_${role.name.lowercase()}")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = autoVoiceEnabled,
+                            onClick = { onToggleAutoVoice(!autoVoiceEnabled) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(strings.novaAutoVoiceLabel) },
+                            modifier = Modifier.testTag("nova_auto_voice_toggle")
                         )
                     }
                 }
@@ -247,17 +277,33 @@ fun NovaCompanionScreen(
                                         color = MaterialTheme.colorScheme.tertiary
                                     )
                                     if (!msg.isStreaming && msg.text.isNotBlank()) {
-                                        TextButton(
-                                            onClick = { onSaveNote(activeTopic, msg.text) },
-                                            modifier = Modifier.testTag("save_nova_reply_${msg.id}")
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.BookmarkAdd,
-                                                contentDescription = strings.saveToNotes,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(strings.saveToNotes, style = MaterialTheme.typography.labelSmall)
+                                        val isThisSpeaking = isSpeaking && speakingMessageId == msg.id
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onSpeakOrStopMessage(msg.id, msg.text) },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("speak_nova_reply_${msg.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isThisSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                                                    contentDescription = if (isThisSpeaking) strings.stopVoice else strings.listenToNova,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { onSaveNote(activeTopic, msg.text) },
+                                                modifier = Modifier.testTag("save_nova_reply_${msg.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.BookmarkAdd,
+                                                    contentDescription = strings.saveToNotes,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(strings.saveToNotes, style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
                                     }
                                 }
@@ -339,12 +385,63 @@ fun NovaCompanionScreen(
             }
         }
 
-        // Input Bar
+        // Quick Friend & Teacher Actions + Input Bar
         Surface(
             tonalElevation = 4.dp,
             color = MaterialTheme.colorScheme.surface
         ) {
-            Row(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        AssistChip(
+                            onClick = {
+                                if (!isStreaming) {
+                                    onSendMessage(
+                                        if (strings.isArabic) "اختبر فهمي الآن بسؤال تفاعلي حول $activeTopic وانتظر إجابتي لتصححها لي"
+                                        else "Quiz me right now with an interactive question on $activeTopic and wait for my answer!"
+                                    )
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Quiz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(strings.chipQuizMe) },
+                            modifier = Modifier.testTag("nova_quick_quiz_chip")
+                        )
+                    }
+                    item {
+                        AssistChip(
+                            onClick = {
+                                if (!isStreaming) {
+                                    onSendMessage(
+                                        if (strings.isArabic) "تحدث معي كصديقي الذكي: لدي فكرة حول $activeTopic وأريد أن نناقشها ونطورها معاً!"
+                                        else "Talk with me like a study friend: I want to brainstorm and share ideas about $activeTopic together!"
+                                    )
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(strings.chipShareIdea) },
+                            modifier = Modifier.testTag("nova_quick_idea_chip")
+                        )
+                    }
+                    item {
+                        AssistChip(
+                            onClick = {
+                                if (!isStreaming) {
+                                    onSendMessage(
+                                        if (strings.isArabic) "راجع معي كل دروسي المنجزة والمتبقية ودرجاتي، واقترح لي خطوة المتابعة القادمة."
+                                        else "Review all my completed and remaining lessons plus my scores, and tell me what we should tackle next!"
+                                    )
+                                }
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Timeline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(strings.chipReviewProgress) },
+                            modifier = Modifier.testTag("nova_quick_progress_chip")
+                        )
+                    }
+                }
+                Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -411,6 +508,7 @@ fun NovaCompanionScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

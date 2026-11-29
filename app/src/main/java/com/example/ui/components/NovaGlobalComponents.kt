@@ -40,7 +40,11 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -94,6 +98,7 @@ import com.example.model.ChallengeQuestion
 import com.example.model.ConfusionHelp
 import com.example.model.ExplainEvaluation
 import com.example.model.LabType
+import com.example.model.MentorCheckIn
 import com.example.model.NovaWorld
 import com.example.model.UiState
 import com.example.ui.theme.ForestGreen
@@ -145,6 +150,9 @@ fun GlobalNovaHeader(
     activeWorld: NovaWorld,
     activeTopic: String,
     novaLiteEnabled: Boolean,
+    autoVoiceEnabled: Boolean,
+    isSpeaking: Boolean,
+    onToggleAutoVoiceOrStop: () -> Unit,
     onToggleLanguage: () -> Unit,
     onToggleNovaLite: () -> Unit,
     onOpenExplainItBack: () -> Unit,
@@ -201,8 +209,29 @@ fun GlobalNovaHeader(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = onToggleAutoVoiceOrStop,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("global_voice_toggle")
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isSpeaking -> Icons.Rounded.StopCircle
+                                autoVoiceEnabled -> Icons.Rounded.RecordVoiceOver
+                                else -> Icons.Rounded.VolumeUp
+                            },
+                            contentDescription = if (isSpeaking) strings.stopVoice else strings.novaAutoVoiceLabel,
+                            tint = when {
+                                isSpeaking -> MaterialTheme.colorScheme.error
+                                autoVoiceEnabled -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
                     Surface(
                         onClick = onToggleNovaLite,
                         shape = RoundedCornerShape(999.dp),
@@ -1056,3 +1085,183 @@ fun AdaptiveChallengeDialog(
         }
     }
 }
+
+@Composable
+fun NovaWelcomeDialog(
+    strings: AppStrings,
+    learnerName: String,
+    checkIn: MentorCheckIn,
+    isSpeaking: Boolean,
+    autoVoiceEnabled: Boolean,
+    onToggleAutoVoice: (Boolean) -> Unit,
+    onSpeakOrStop: () -> Unit,
+    onTalkWithNova: () -> Unit,
+    onStartNextLesson: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    BackHandler { onDismiss() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_nova_avatar),
+                            contentDescription = "Nova Mentor",
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                        Column {
+                            Text(
+                                text = if (strings.isArabic) "أهلاً بك يا $learnerName!" else "Welcome, $learnerName!",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = strings.novaWelcomeSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("welcome_close_button")
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.close)
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = checkIn.greetingMessage,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (checkIn.lessonFollowUpTip.isNotBlank()) {
+                            Text(
+                                text = checkIn.lessonFollowUpTip,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (checkIn.friendlyPrompt.isNotBlank()) {
+                            Text(
+                                text = checkIn.friendlyPrompt,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilledTonalButton(
+                        onClick = onSpeakOrStop,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("welcome_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Rounded.StopCircle else Icons.Rounded.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isSpeaking) strings.novaWelcomeStopBtn else strings.novaWelcomeSpeakBtn)
+                    }
+
+                    FilterChip(
+                        selected = autoVoiceEnabled,
+                        onClick = { onToggleAutoVoice(!autoVoiceEnabled) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(strings.novaAutoVoiceLabel, maxLines = 1) },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("welcome_auto_voice_chip")
+                    )
+                }
+
+                Button(
+                    onClick = onTalkWithNova,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("welcome_talk_with_nova_button")
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.novaStartWithMentor, fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = onStartNextLesson,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("welcome_start_lesson_button")
+                ) {
+                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.novaExploreLessons)
+                }
+            }
+        }
+    }
+}
+

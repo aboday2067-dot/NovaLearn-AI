@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -13,7 +14,9 @@ private val Context.novaPrefsDataStore by preferencesDataStore(name = "novalearn
 data class LocalAppPreferences(
     val language: String = "en",
     val themeMode: String = "system",
-    val novaLiteMode: Boolean = false
+    val novaLiteMode: Boolean = false,
+    val novaAutoVoice: Boolean = true,
+    val welcomedUids: Set<String> = emptySet()
 )
 
 class PreferencesManager(private val context: Context) {
@@ -21,13 +24,17 @@ class PreferencesManager(private val context: Context) {
         val LANGUAGE = stringPreferencesKey("preferred_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NOVA_LITE = booleanPreferencesKey("nova_lite_mode")
+        val NOVA_AUTO_VOICE = booleanPreferencesKey("nova_auto_voice")
+        val WELCOMED_UIDS = stringSetPreferencesKey("welcomed_uids")
     }
 
     val preferencesFlow: Flow<LocalAppPreferences> = context.novaPrefsDataStore.data.map { prefs ->
         LocalAppPreferences(
             language = prefs[Keys.LANGUAGE] ?: "en",
             themeMode = prefs[Keys.THEME_MODE] ?: "system",
-            novaLiteMode = prefs[Keys.NOVA_LITE] ?: false
+            novaLiteMode = prefs[Keys.NOVA_LITE] ?: false,
+            novaAutoVoice = prefs[Keys.NOVA_AUTO_VOICE] ?: true,
+            welcomedUids = prefs[Keys.WELCOMED_UIDS] ?: emptySet()
         )
     }
 
@@ -49,6 +56,20 @@ class PreferencesManager(private val context: Context) {
     suspend fun setNovaLiteMode(enabled: Boolean) {
         context.novaPrefsDataStore.edit { prefs ->
             prefs[Keys.NOVA_LITE] = enabled
+        }
+    }
+
+    suspend fun setNovaAutoVoice(enabled: Boolean) {
+        context.novaPrefsDataStore.edit { prefs ->
+            prefs[Keys.NOVA_AUTO_VOICE] = enabled
+        }
+    }
+
+    suspend fun markUserWelcomed(uid: String) {
+        if (uid.isBlank()) return
+        context.novaPrefsDataStore.edit { prefs ->
+            val current = prefs[Keys.WELCOMED_UIDS] ?: emptySet()
+            prefs[Keys.WELCOMED_UIDS] = current + uid
         }
     }
 }
