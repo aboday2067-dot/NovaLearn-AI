@@ -3,9 +3,9 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.core.PasswordCryptoHelper
 import com.example.core.PreferencesManager
 import com.example.data.NovaAiService
+import com.example.data.NovaAuthRepository
 import com.example.data.NovaFirestoreRepository
 import com.example.model.ChallengeQuestion
 import com.example.model.CommunityPost
@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -56,7 +57,9 @@ class NovaViewModel(
     private val aiService: NovaAiService,
     private val prefsManager: PreferencesManager,
     private val currentUserId: String,
-    private val defaultDisplayName: String
+    private val defaultDisplayName: String,
+    private val accountEmail: String? = null,
+    private val authRepository: NovaAuthRepository? = null
 ) : ViewModel() {
 
     private fun <T> Flow<T>.toUiStateFlow(): StateFlow<UiState<T>> =
@@ -76,8 +79,29 @@ class NovaViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val _selectedWorld = MutableStateFlow(NovaWorld.SCHOOL)
+    val selectedWorld: StateFlow<NovaWorld> = _selectedWorld.asStateFlow()
+
     val profileState: StateFlow<UiState<UserProfile?>> =
-        repository.observeUserProfile(currentUserId).toUiStateFlow()
+        combine(
+            repository.observeUserProfile(currentUserId),
+            prefsManager.preferencesFlow,
+            _selectedWorld
+        ) { remoteProfile, localPrefs, currentWorld ->
+            remoteProfile ?: UserProfile(
+                id = currentUserId,
+                userId = currentUserId,
+                displayName = defaultDisplayName,
+                educationLevel = currentWorld.name,
+                preferredWorld = currentWorld.name,
+                preferredLanguage = localPrefs.language,
+                themeMode = localPrefs.themeMode,
+                novaLiteMode = localPrefs.novaLiteMode,
+                accountEmail = accountEmail,
+                xpPoints = 0L,
+                streakDays = 1L
+            )
+        }.toUiStateFlow()
 
     val lessonProgressState: StateFlow<UiState<List<LessonProgress>>> =
         repository.observeLessonProgress(currentUserId).toUiStateFlow()
@@ -93,9 +117,6 @@ class NovaViewModel(
 
     val curriculaState: StateFlow<UiState<List<CurriculumModule>>> =
         repository.observeCurricula(currentUserId).toUiStateFlow()
-
-    private val _selectedWorld = MutableStateFlow(NovaWorld.SCHOOL)
-    val selectedWorld: StateFlow<NovaWorld> = _selectedWorld.asStateFlow()
 
     private val _selectedAcademicYear = MutableStateFlow<String?>(null)
     val selectedAcademicYear: StateFlow<String?> = _selectedAcademicYear.asStateFlow()
@@ -158,26 +179,20 @@ class NovaViewModel(
 
     init {
         viewModelScope.launch {
+            prefsManager.clearLegacyCredentialCaches()
             val local = prefsManager.preferencesFlow.first()
-            val pendingReg = prefsManager.consumePendingRegistration()
-            val pendingReset = prefsManager.consumePendingPasswordReset()
-            if (pendingReg != null) {
-                _selectedWorld.value = pendingReg.educationLevel
+            val pendingStage = authRepository?.consumePendingStage()
+            if (pendingStage != null) {
+                _selectedWorld.value = pendingStage
             }
             repository.ensureUserProfile(
                 defaultDisplayName = defaultDisplayName,
                 preferredLanguage = local.language,
                 themeMode = local.themeMode,
                 novaLiteMode = local.novaLiteMode,
-                registration = pendingReg
+                selectedStage = pendingStage,
+                accountEmail = accountEmail
             )
-            if (pendingReset != null) {
-                repository.updatePasswordCredentials(
-                    accountEmail = pendingReset.email,
-                    passwordSalt = pendingReset.passwordSalt,
-                    passwordHash = pendingReset.passwordHash
-                )
-            }
 
             val isArabic = local.language == "ar"
             val initialContext = buildFollowUpContext(isArabic)
@@ -209,43 +224,32 @@ class NovaViewModel(
             }
             refreshMentorCheckIn(isArabic)
         }
-        // Keep local DataStore synced with Firestore profile settings when profile loads
+        // Keep local DataStore synced with remote Firestore profile settings when available
         viewModelScope.launch {
-            profileState.collect { state ->
-                if (state is UiState.Success && state.data != null) {
-                    val p = state.data
-                    prefsManager.setLanguage(p.preferredLanguage)
-                    prefsManager.setThemeMode(p.themeMode)
-                    prefsManager.setNovaLiteMode(p.novaLiteMode)
-                    val emailForCache = p.accountEmail?.takeIf { it.isNotBlank() }
-                    val saltForCache = p.passwordSalt
-                    val hashForCache = p.passwordHash
-                    if (!emailForCache.isNullOrBlank() && !saltForCache.isNullOrBlank() && !hashForCache.isNullOrBlank()) {
-                        prefsManager.saveKnownAccountCredential(
-                            email = emailForCache,
-                            displayName = p.displayName.ifBlank { defaultDisplayName },
-                            educationLevel = NovaWorld.fromRaw(p.educationLevel),
-                            passwordSalt = saltForCache,
-                            passwordHash = hashForCache
-                        )
-                    }
-                    if (!hasLocalAcademicOverride) {
-                        _selectedWorld.value = NovaWorld.fromRaw(p.preferredWorld)
-                        _selectedAcademicYear.value = p.selectedAcademicYear
-                        _selectedGradeOrLevel.value = p.selectedGradeOrLevel
-                        _selectedSubject.value = p.selectedSubject
-                        if (!p.selectedSubject.isNullOrBlank()) {
-                            _activeTopic.value = p.selectedSubject
+            repository.observeUserProfile(currentUserId)
+                .catch { /* Ignore offline/unlinked error for background sync */ }
+                .collect { p ->
+                    if (p != null) {
+                        prefsManager.setLanguage(p.preferredLanguage)
+                        prefsManager.setThemeMode(p.themeMode)
+                        prefsManager.setNovaLiteMode(p.novaLiteMode)
+                        if (!hasLocalAcademicOverride) {
+                            _selectedWorld.value = NovaWorld.fromRaw(p.preferredWorld)
+                            _selectedAcademicYear.value = p.selectedAcademicYear
+                            _selectedGradeOrLevel.value = p.selectedGradeOrLevel
+                            _selectedSubject.value = p.selectedSubject
+                            if (!p.selectedSubject.isNullOrBlank()) {
+                                _activeTopic.value = p.selectedSubject
+                            }
+                        }
+                        if (_mentorCheckIn.value == null) {
+                            _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(
+                                buildFollowUpContext(p.preferredLanguage == "ar"),
+                                p.preferredLanguage == "ar"
+                            )
                         }
                     }
-                    if (_mentorCheckIn.value == null) {
-                        _mentorCheckIn.value = NovaAiService.buildInstantFallbackCheckIn(
-                            buildFollowUpContext(p.preferredLanguage == "ar"),
-                            p.preferredLanguage == "ar"
-                        )
-                    }
                 }
-            }
         }
     }
 
@@ -1010,81 +1014,11 @@ class NovaViewModel(
                 )
             } else {
                 _feedbackMessage.tryEmit(
-                    res.exceptionOrNull()?.localizedMessage
-                        ?: if (isArabic) "تعذر حفظ الملف الشخصي" else "Failed to save profile"
-                )
-            }
-        }
-    }
-
-    fun changePassword(
-        currentPassword: String,
-        newPassword: String,
-        confirmPassword: String,
-        fallbackEmail: String?,
-        isArabic: Boolean,
-        onSuccessClearFields: () -> Unit
-    ) {
-        val currentProfile = (profileState.value as? UiState.Success)?.data
-        val hasExistingPassword = !currentProfile?.passwordHash.isNullOrBlank() &&
-            !currentProfile?.passwordSalt.isNullOrBlank()
-
-        if (hasExistingPassword) {
-            val verified = PasswordCryptoHelper.verifyPassword(
-                rawPassword = currentPassword,
-                saltHex = currentProfile?.passwordSalt,
-                expectedHashHex = currentProfile?.passwordHash
-            )
-            if (!verified) {
-                _feedbackMessage.tryEmit(
-                    if (isArabic) "كلمة المرور الحالية غير صحيحة." else "Current password is incorrect."
-                )
-                return
-            }
-        }
-
-        if (newPassword.length < 6) {
-            _feedbackMessage.tryEmit(
-                if (isArabic) "كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف." else "New password must be at least 6 characters."
-            )
-            return
-        }
-        if (newPassword != confirmPassword) {
-            _feedbackMessage.tryEmit(
-                if (isArabic) "كلمتا المرور غير متطابقتين." else "Passwords do not match."
-            )
-            return
-        }
-
-        viewModelScope.launch {
-            _isSavingProfile.value = true
-            val (newSalt, newHash) = PasswordCryptoHelper.hashPassword(newPassword)
-            val resolvedEmail = currentProfile?.accountEmail?.takeIf { it.isNotBlank() }
-                ?: fallbackEmail?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-            val res = repository.updatePasswordCredentials(
-                accountEmail = resolvedEmail,
-                passwordSalt = newSalt,
-                passwordHash = newHash
-            )
-            if (res.isSuccess && !resolvedEmail.isNullOrBlank()) {
-                prefsManager.updateKnownAccountPassword(
-                    email = resolvedEmail,
-                    passwordSalt = newSalt,
-                    passwordHash = newHash,
-                    displayNameFallback = currentProfile?.displayName ?: defaultDisplayName,
-                    worldFallback = NovaWorld.fromRaw(currentProfile?.educationLevel)
-                )
-            }
-            _isSavingProfile.value = false
-            if (res.isSuccess) {
-                onSuccessClearFields()
-                _feedbackMessage.tryEmit(
-                    if (isArabic) "تم تحديث كلمة المرور وحفظها بأمان" else "Password updated securely!"
-                )
-            } else {
-                _feedbackMessage.tryEmit(
-                    res.exceptionOrNull()?.localizedMessage
-                        ?: if (isArabic) "تعذر تحديث كلمة المرور" else "Failed to update password"
+                    if (isArabic) {
+                        "تم حفظ اللغة والمظهر محلياً. تتطلب مزامنة الملف السحابي ربط جلسة Firebase بالخادم."
+                    } else {
+                        "Language & theme saved locally. Full cloud sync requires backend Firebase token bridging."
+                    }
                 )
             }
         }

@@ -2,7 +2,6 @@ package com.example.data
 
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
-import com.example.model.AdminConstants
 import com.example.model.AppAnnouncement
 import com.example.model.ChallengeParticipant
 import com.example.model.ChallengeQuestion
@@ -41,9 +40,11 @@ class NovaCommunityRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    private fun currentFirebaseUidOrNull(): String? = auth.currentUser?.uid
+
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in before accessing community data.")
+            ?: throw IllegalStateException("Cloud community sync requires a linked Firebase session.")
     }
 
     private fun <T> Flow<T>.guardErrors(
@@ -63,7 +64,11 @@ class NovaCommunityRepository(
     }
 
     fun observeUserDirectory(expectedUid: String): Flow<List<LearnerDirectoryItem>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("user_directory")
@@ -79,7 +84,11 @@ class NovaCommunityRepository(
     }
 
     fun observeStudyGroups(expectedUid: String): Flow<List<StudyGroup>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         val publicFlow = db.collection("study_groups")
             .whereEqualTo("visibility", "PUBLIC")
@@ -103,7 +112,11 @@ class NovaCommunityRepository(
     }
 
     fun observeDirectChats(expectedUid: String): Flow<List<DirectChatThread>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("direct_chats")
@@ -118,7 +131,11 @@ class NovaCommunityRepository(
     }
 
     fun observeMessages(isGroup: Boolean, targetId: String, expectedUid: String): Flow<List<WhatsAppMessage>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         val rootCol = if (isGroup) "study_groups" else "direct_chats"
         val path = "$rootCol/$targetId/messages"
@@ -134,7 +151,11 @@ class NovaCommunityRepository(
     }
 
     fun observeLiveChallenges(expectedUid: String): Flow<List<LiveChallengeRoom>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("live_challenges")
@@ -149,7 +170,11 @@ class NovaCommunityRepository(
     }
 
     fun observeChallengeParticipants(challengeId: String, expectedUid: String): Flow<List<ChallengeParticipant>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("live_challenges").document(challengeId).collection("participants")
@@ -163,7 +188,11 @@ class NovaCommunityRepository(
     }
 
     fun observeCallRooms(expectedUid: String): Flow<List<LiveCallRoom>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("call_rooms")
@@ -178,7 +207,11 @@ class NovaCommunityRepository(
     }
 
     fun observeAnnouncement(expectedUid: String): Flow<AppAnnouncement?> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(null)
+            return@flow
+        }
         check(uid == expectedUid)
         emitAll(
             db.collection("app_config").document("announcement")
@@ -529,13 +562,14 @@ class NovaCommunityRepository(
         }
     }
 
-    // --- Admin-Only Endpoints (enforced by firestore.rules for aboday2067@gmail.com) ---
+    // --- Admin-Only Endpoints (enforced server-side by firestore.rules via trusted claims) ---
     fun adminObserveAllUsers(expectedUid: String): Flow<List<UserProfile>> = flow {
-        val uid = requireUserId()
-        check(uid == expectedUid)
-        check(auth.currentUser?.email.equals(AdminConstants.ADMIN_EMAIL, ignoreCase = true)) {
-            "Admin access restricted."
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
         }
+        check(uid == expectedUid)
         emitAll(
             db.collection("users")
                 .snapshots()
@@ -569,14 +603,14 @@ class NovaCommunityRepository(
     suspend fun adminPublishAnnouncement(messageAr: String, messageEn: String, active: Boolean): Result<Unit> {
         val path = "app_config/announcement"
         return try {
-            requireUserId()
-            val email = auth.currentUser?.email ?: AdminConstants.ADMIN_EMAIL
+            val uid = requireUserId()
+            val actor = auth.currentUser?.email ?: uid
             db.collection("app_config").document("announcement").set(
                 mapOf(
                     "messageAr" to messageAr.trim().take(300),
                     "messageEn" to messageEn.trim().take(300),
                     "active" to active,
-                    "updatedBy" to email,
+                    "updatedBy" to actor,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -596,8 +630,8 @@ class NovaCommunityRepository(
     suspend fun adminUpsertCurriculum(module: CurriculumModule): Result<String> {
         var path = "curricula"
         return try {
-            requireUserId()
-            val email = auth.currentUser?.email ?: AdminConstants.ADMIN_EMAIL
+            val uid = requireUserId()
+            val actor = auth.currentUser?.email ?: uid
             val col = db.collection("curricula")
             val isNew = module.id.isBlank()
             val docRef = if (isNew) col.document() else col.document(module.id)
@@ -630,7 +664,7 @@ class NovaCommunityRepository(
                         "orderIndex" to module.orderIndex.coerceIn(1L, 200L),
                         "strictScope" to module.strictScope,
                         "visibility" to "PUBLIC",
-                        "createdBy" to email,
+                        "createdBy" to actor,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -662,9 +696,9 @@ class NovaCommunityRepository(
 
     suspend fun adminSeedStarterCurricula(): Result<Int> {
         return try {
-            requireUserId()
-            val email = auth.currentUser?.email ?: AdminConstants.ADMIN_EMAIL
-            val starters = StarterCurricula.sampleModules(email)
+            val uid = requireUserId()
+            val actor = auth.currentUser?.email ?: uid
+            val starters = StarterCurricula.sampleModules(actor)
             var count = 0
             starters.forEach { mod ->
                 val res = adminUpsertCurriculum(mod)

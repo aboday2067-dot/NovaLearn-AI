@@ -3,7 +3,6 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.core.OperationType
-import com.example.core.PendingRegistrationData
 import com.example.core.handleFirestoreError
 import com.example.model.AppAnnouncement
 import com.example.model.CommunityPost
@@ -41,9 +40,11 @@ class NovaFirestoreRepository(
         )
     )
 
+    private fun currentFirebaseUidOrNull(): String? = auth.currentUser?.uid
+
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("Cloud Firestore sync requires a linked Firebase session.")
     }
 
     private fun <T> Flow<T>.guardFirestoreErrors(
@@ -63,7 +64,11 @@ class NovaFirestoreRepository(
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(null)
+            return@flow
+        }
         check(uid == userId) { "Refusing cross-user profile observation." }
         val path = "users/$uid"
         emitAll(
@@ -82,7 +87,11 @@ class NovaFirestoreRepository(
     }
 
     fun observeLessonProgress(userId: String): Flow<List<LessonProgress>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == userId) { "Refusing cross-user progress observation." }
         val path = "users/$uid/lesson_progress"
         emitAll(
@@ -99,7 +108,11 @@ class NovaFirestoreRepository(
     }
 
     fun observePracticeRecords(userId: String): Flow<List<PracticeRecord>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == userId) { "Refusing cross-user practice observation." }
         val path = "users/$uid/practice_records"
         emitAll(
@@ -117,7 +130,11 @@ class NovaFirestoreRepository(
     }
 
     fun observeNovaNotes(userId: String): Flow<List<NovaNote>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == userId) { "Refusing cross-user notes observation." }
         val path = "users/$uid/nova_notes"
         emitAll(
@@ -135,7 +152,11 @@ class NovaFirestoreRepository(
     }
 
     fun observeCommunityPosts(expectedUid: String): Flow<List<CommunityPost>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid) { "Session UID mismatch." }
         val path = "community_posts"
         emitAll(
@@ -153,7 +174,11 @@ class NovaFirestoreRepository(
     }
 
     fun observeCurricula(expectedUid: String): Flow<List<CurriculumModule>> = flow {
-        val uid = requireUserId()
+        val uid = currentFirebaseUidOrNull()
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
         check(uid == expectedUid) { "Session UID mismatch." }
         val path = "curricula"
         emitAll(
@@ -181,19 +206,18 @@ class NovaFirestoreRepository(
         preferredLanguage: String,
         themeMode: String,
         novaLiteMode: Boolean,
-        registration: PendingRegistrationData? = null
+        selectedStage: NovaWorld? = null,
+        accountEmail: String? = null
     ): Result<Unit> {
         var docPath = "users/unknown"
         return try {
-            val uid = requireUserId()
+            val uid = currentFirebaseUidOrNull() ?: return Result.success(Unit)
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             val snap = docRef.get().await()
-            val chosenName = registration?.displayName?.trim()?.takeIf { it.isNotEmpty() }
-                ?: defaultDisplayName.trim().ifBlank { "Nova Learner" }
-            val cleanName = chosenName.take(80)
-            val chosenWorld = registration?.educationLevel ?: NovaWorld.SCHOOL
-            val resolvedEmail = registration?.email?.trim()?.lowercase()?.take(160)
+            val cleanName = defaultDisplayName.trim().ifBlank { "Nova Learner" }.take(80)
+            val chosenWorld = selectedStage ?: NovaWorld.SCHOOL
+            val resolvedEmail = accountEmail?.trim()?.lowercase()?.take(160)
                 ?: auth.currentUser?.email?.trim()?.lowercase()?.take(160)
 
             if (!snap.exists()) {
@@ -206,8 +230,6 @@ class NovaFirestoreRepository(
                     "themeMode" to if (themeMode in listOf("light", "dark")) themeMode else "system",
                     "novaLiteMode" to novaLiteMode,
                     "accountEmail" to resolvedEmail,
-                    "passwordSalt" to registration?.passwordSalt?.take(64),
-                    "passwordHash" to registration?.passwordHash?.take(128),
                     "xpPoints" to 25L,
                     "streakDays" to 1L,
                     "interests" to emptyList<String>(),
@@ -226,25 +248,7 @@ class NovaFirestoreRepository(
                 )
             } else {
                 val existing = snap.toObject(UserProfile::class.java)
-                if (registration != null) {
-                    val regUpdates = mutableMapOf<String, Any?>(
-                        "displayName" to cleanName,
-                        "educationLevel" to chosenWorld.name,
-                        "preferredWorld" to chosenWorld.name,
-                        "accountEmail" to resolvedEmail,
-                        "passwordSalt" to registration.passwordSalt.take(64),
-                        "passwordHash" to registration.passwordHash.take(128),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    ).filterValues { it != null }
-                    docRef.update(regUpdates).await()
-                    syncDirectorySnapshot(
-                        uid = uid,
-                        displayName = cleanName,
-                        avatarBase64 = existing?.avatarBase64,
-                        preferredWorld = chosenWorld.name,
-                        xpPoints = existing?.xpPoints?.coerceAtLeast(0L) ?: 25L
-                    )
-                } else if (existing != null) {
+                if (existing != null) {
                     if (existing.accountEmail.isNullOrBlank() && !resolvedEmail.isNullOrBlank()) {
                         docRef.update(
                             mapOf(
@@ -267,35 +271,6 @@ class NovaFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updatePasswordCredentials(
-        accountEmail: String?,
-        passwordSalt: String,
-        passwordHash: String
-    ): Result<Unit> {
-        var docPath = "users/unknown"
-        return try {
-            val uid = requireUserId()
-            require(passwordSalt.isNotBlank() && passwordHash.isNotBlank()) { "Invalid password digest." }
-            val docRef = db.collection("users").document(uid)
-            docPath = docRef.path
-            val updates = mutableMapOf<String, Any>(
-                "passwordSalt" to passwordSalt.take(64),
-                "passwordHash" to passwordHash.take(128),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!accountEmail.isNullOrBlank()) {
-                updates["accountEmail"] = accountEmail.trim().lowercase().take(160)
-            }
-            docRef.update(updates).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -686,7 +661,7 @@ class NovaFirestoreRepository(
     suspend fun awardXp(points: Long): Result<Unit> {
         var docPath = "users/unknown"
         return try {
-            val uid = requireUserId()
+            val uid = currentFirebaseUidOrNull() ?: return Result.success(Unit)
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             docRef.update(
@@ -708,6 +683,13 @@ class NovaFirestoreRepository(
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // Expected once Firestore rules enforce server-controlled XP progression.
+                return Result.success(Unit)
+            }
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)

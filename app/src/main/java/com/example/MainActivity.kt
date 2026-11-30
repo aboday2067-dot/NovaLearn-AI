@@ -102,6 +102,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.compose.material3.CircularProgressIndicator
+import com.example.core.BackendSessionUser
 import com.example.core.LocalAppPreferences
 import com.example.core.NovaVoiceAssistant
 import com.example.core.PreferencesManager
@@ -109,15 +111,14 @@ import com.example.core.advancedStringsFor
 import com.example.core.configureAppCheck
 import com.example.core.localizedTitle
 import com.example.core.stringsFor
+import com.example.data.BackendSessionState
 import com.example.data.NovaAdvancedAiService
 import com.example.data.NovaAiService
+import com.example.data.NovaAuthRepository
 import com.example.data.NovaCommunityRepository
 import com.example.data.NovaFirestoreRepository
 import com.example.data.NovaStudyAiService
-import com.example.data.attemptAutoSignIn
-import com.example.data.authStateFlow
 import com.example.data.signOutUser
-import com.example.model.AdminConstants
 import com.example.model.LessonCatalogItem
 import com.example.model.NovaCatalog
 import com.example.model.NovaRole
@@ -154,8 +155,7 @@ import com.example.viewmodel.NovaAdvancedViewModel
 import com.example.viewmodel.NovaCommunityViewModel
 import com.example.viewmodel.NovaStudyToolsViewModel
 import com.example.viewmodel.NovaViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.example.viewmodel.ProfileSecurityViewModel
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
@@ -215,20 +215,13 @@ fun NovaLearnRootApp() {
     val isArabic = localPrefs.language == "ar"
     val strings = remember(localPrefs.language) { stringsFor(localPrefs.language) }
 
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authRepository = remember(context) { NovaAuthRepository.getInstance(context.applicationContext) }
+    val sessionState by authRepository.sessionStateFlow.collectAsStateWithLifecycle()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     LaunchedEffect(Unit) {
-        if (auth.currentUser == null) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
+        prefsManager.clearLegacyCredentialCaches()
+        authRepository.restoreSessionOnLaunch()
     }
 
     CompositionLocalProvider(
@@ -239,31 +232,47 @@ fun NovaLearnRootApp() {
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
-                val user = currentUser
-                if (user == null) {
-                    AuthScreen(
-                        strings = strings,
-                        onToggleLanguage = {
-                            scope.launch {
-                                prefsManager.setLanguage(if (isArabic) "en" else "ar")
-                            }
-                        },
-                        onAuthSuccess = {}
-                    )
-                } else {
-                    key(user.uid) {
-                        val isAdmin = user.email?.equals(AdminConstants.ADMIN_EMAIL, ignoreCase = true) == true
-                        AuthenticatedNovaShell(
-                            uid = user.uid,
-                            isAdmin = isAdmin,
-                            defaultDisplayName = user.displayName?.takeIf { it.isNotBlank() }
-                                ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                                ?: "Nova Learner",
-                            localPrefs = localPrefs,
-                            onSignOut = {
-                                signOutUser(credentialManager, scope)
-                            }
+                when (val state = sessionState) {
+                    is BackendSessionState.Restoring -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    is BackendSessionState.Unauthenticated -> {
+                        AuthScreen(
+                            strings = strings,
+                            onToggleLanguage = {
+                                scope.launch {
+                                    prefsManager.setLanguage(if (isArabic) "en" else "ar")
+                                }
+                            },
+                            onAuthSuccess = {}
                         )
+                    }
+                    is BackendSessionState.Authenticated -> {
+                        key(state.user.id) {
+                            AuthenticatedNovaShell(
+                                uid = state.user.id,
+                                accountEmail = state.user.email,
+                                isAdmin = state.user.isAdmin,
+                                defaultDisplayName = state.user.fullName.takeIf { it.isNotBlank() }
+                                    ?: state.user.email.substringBefore("@").takeIf { it.isNotBlank() }
+                                    ?: "Nova Learner",
+                                sessionUser = state.user,
+                                sessionExpiresAt = state.expiresAt,
+                                authRepository = authRepository,
+                                localPrefs = localPrefs,
+                                onSignOut = {
+                                    scope.launch {
+                                        authRepository.logout()
+                                        signOutUser(credentialManager, scope)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -274,8 +283,12 @@ fun NovaLearnRootApp() {
 @Composable
 private fun AuthenticatedNovaShell(
     uid: String,
+    accountEmail: String,
     isAdmin: Boolean,
     defaultDisplayName: String,
+    sessionUser: BackendSessionUser,
+    sessionExpiresAt: String,
+    authRepository: NovaAuthRepository,
     localPrefs: LocalAppPreferences,
     onSignOut: () -> Unit
 ) {
@@ -293,11 +306,26 @@ private fun AuthenticatedNovaShell(
                     aiService = NovaAiService(),
                     prefsManager = PreferencesManager(app),
                     currentUserId = uid,
-                    defaultDisplayName = defaultDisplayName
+                    defaultDisplayName = defaultDisplayName,
+                    accountEmail = accountEmail,
+                    authRepository = authRepository
                 )
             }
         }
     )
+
+    val securityViewModel: ProfileSecurityViewModel = viewModel(
+        key = "${uid}_sec",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                ProfileSecurityViewModel(app, authRepository)
+            }
+        }
+    )
+    val securityState by securityViewModel.uiState.collectAsStateWithLifecycle()
 
     val advancedViewModel: NovaAdvancedViewModel = viewModel(
         key = "${uid}_adv",
@@ -1626,6 +1654,17 @@ private fun AuthenticatedNovaShell(
                         }
 
                         composable(ROUTE_PROFILE) {
+                            val profileScope = rememberCoroutineScope()
+                            LaunchedEffect(Unit) {
+                                securityViewModel.loadSecurityOverview(strings.isArabic)
+                            }
+                            LaunchedEffect(securityState.feedbackMessage) {
+                                val msg = securityState.feedbackMessage
+                                if (msg != null) {
+                                    snackbarHostState.showSnackbar(msg)
+                                    securityViewModel.consumeFeedback()
+                                }
+                            }
                             ProfileScreen(
                                 strings = strings,
                                 profileState = profileState,
@@ -1660,15 +1699,32 @@ private fun AuthenticatedNovaShell(
                                         isArabic = strings.isArabic
                                     )
                                 },
-                                onChangePassword = { curr, next, conf, onClear ->
-                                    viewModel.changePassword(
-                                        currentPassword = curr,
-                                        newPassword = next,
-                                        confirmPassword = conf,
-                                        fallbackEmail = Firebase.auth.currentUser?.email,
-                                        isArabic = strings.isArabic,
-                                        onSuccessClearFields = onClear
-                                    )
+                                sessionUser = sessionUser,
+                                sessionExpiresAt = sessionExpiresAt,
+                                securityState = securityState,
+                                onRefreshSecurityOverview = {
+                                    securityViewModel.loadSecurityOverview(strings.isArabic)
+                                },
+                                onResetOtpChange = securityViewModel::updateResetOtpCode,
+                                onResetNewPasswordChange = securityViewModel::updateResetNewPassword,
+                                onResetConfirmPasswordChange = securityViewModel::updateResetConfirmPassword,
+                                onRequestPasswordReset = {
+                                    securityViewModel.requestPasswordReset(accountEmail, strings.isArabic)
+                                },
+                                onConfirmPasswordReset = {
+                                    securityViewModel.confirmPasswordReset(accountEmail, strings.isArabic)
+                                },
+                                onCancelPasswordReset = securityViewModel::cancelPasswordReset,
+                                onRevokeSession = { sessionId ->
+                                    securityViewModel.revokeSession(sessionId, strings.isArabic)
+                                },
+                                onRevokeOtherSessions = {
+                                    securityViewModel.revokeOtherSessions(strings.isArabic)
+                                },
+                                onRevokeAllSessions = {
+                                    securityViewModel.revokeAllSessions(strings.isArabic) {
+                                        signOutUser(CredentialManager.create(context), profileScope)
+                                    }
                                 },
                                 onSignOut = onSignOut
                             )

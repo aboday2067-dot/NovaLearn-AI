@@ -123,8 +123,6 @@ data class UserProfile(
     val selectedGradeOrLevel: String? = null,
     val selectedSubject: String? = null,
     val accountEmail: String? = null,
-    val passwordHash: String? = null,
-    val passwordSalt: String? = null,
     val xpPoints: Long = 0L,
     val streakDays: Long = 1L,
     @ServerTimestamp val createdAt: Timestamp? = null,

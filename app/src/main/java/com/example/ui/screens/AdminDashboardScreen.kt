@@ -74,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import com.example.core.localizedTitle
 import com.example.core.readAppCheckDebugSecret
 import com.example.core.triggerAppCheckDebugTokenLookup
-import com.example.model.AdminConstants
 import com.example.model.AiHealthReport
 import com.example.model.AppAnnouncement
 import com.example.model.CommunityPost
@@ -137,8 +136,8 @@ fun AdminDashboardScreen(
                         color = MaterialTheme.colorScheme.error
                     )
                     Text(
-                        text = if (isArabic) "هذه الصفحة مخصصة لحساب مدير المنصة (${AdminConstants.ADMIN_EMAIL}) فقط."
-                        else "This dashboard is restricted strictly to ${AdminConstants.ADMIN_EMAIL}.",
+                        text = if (isArabic) "هذه الصفحة مخصصة لأصحاب الصلاحيات الإدارية المعتمدة من الخادم فقط."
+                        else "This console is restricted to backend-verified administrative roles.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -230,7 +229,7 @@ fun AdminDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = AdminConstants.ADMIN_EMAIL,
+                        text = if (isArabic) "صلاحية إدارية معتمدة" else "Backend Admin Role",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )

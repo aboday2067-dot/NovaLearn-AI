@@ -16,8 +16,9 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() &&
-             request.auth.token.email != null &&
-             request.auth.token.email == 'aboday2067@gmail.com';
+             (('role' in request.auth.token &&
+               request.auth.token.role in ['administrative_staff', 'senior_administration']) ||
+              ('admin' in request.auth.token && request.auth.token.admin == true));
     }
 
     function isValidId(id) {
@@ -64,8 +65,6 @@ service cloud.firestore {
              (!('selectedGradeOrLevel' in data) || data.selectedGradeOrLevel == null || (data.selectedGradeOrLevel is string && data.selectedGradeOrLevel.size() <= 100)) &&
              (!('selectedSubject' in data) || data.selectedSubject == null || (data.selectedSubject is string && data.selectedSubject.size() <= 100)) &&
              (!('accountEmail' in data) || data.accountEmail == null || (data.accountEmail is string && data.accountEmail.size() <= 160)) &&
-             (!('passwordHash' in data) || data.passwordHash == null || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
-             (!('passwordSalt' in data) || data.passwordSalt == null || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
              data.xpPoints is int && data.xpPoints >= 0 && data.xpPoints <= 10000000 &&
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000;
     }
@@ -224,9 +223,10 @@ service cloud.firestore {
                          'interests', 'learningGoals', 'preferredSubjects',
                          'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
                          'selectedAcademicYear', 'selectedGradeOrLevel', 'selectedSubject',
-                         'accountEmail', 'passwordHash', 'passwordSalt',
-                         'xpPoints', 'streakDays', 'createdAt', 'updatedAt'
+                         'accountEmail', 'xpPoints', 'streakDays', 'createdAt', 'updatedAt'
                        ]) &&
+                       incoming().xpPoints in [0, 25] &&
+                       incoming().streakDays == 1 &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidUserProfile(incoming());
@@ -243,8 +243,7 @@ service cloud.firestore {
                             'interests', 'learningGoals', 'preferredSubjects',
                             'preferredWorld', 'preferredLanguage', 'themeMode', 'novaLiteMode',
                             'selectedAcademicYear', 'selectedGradeOrLevel', 'selectedSubject',
-                            'accountEmail', 'passwordHash', 'passwordSalt',
-                            'xpPoints', 'streakDays', 'updatedAt'
+                            'accountEmail', 'updatedAt'
                           ])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly([

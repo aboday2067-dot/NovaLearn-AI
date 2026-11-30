@@ -27,8 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -65,7 +65,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +72,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -84,20 +82,17 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.core.AppStrings
+import com.example.core.PasswordValidationResult
 import com.example.core.localizedTitle
-import com.example.data.onGoogleSignInClicked
-import com.example.data.trySilentGoogleSignIn
 import com.example.model.NovaWorld
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.viewmodel.AuthMode
 import com.example.viewmodel.AuthOtpStep
 import com.example.viewmodel.AuthenticationViewModel
-import com.example.viewmodel.RecoverySubMode
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,9 +102,6 @@ fun AuthScreen(
     onAuthSuccess: () -> Unit,
     authViewModel: AuthenticationViewModel = viewModel()
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
 
     var showPassword by remember { mutableStateOf(false) }
@@ -222,7 +214,7 @@ fun AuthScreen(
                 }
             }
 
-            // 3 Clean Auth Modes: Register (OTP), Login (Password/Google), Recovery (OTP)
+            // 3 Clean Auth Modes: Register (OTP), Login (Password), Recovery (OTP)
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -399,6 +391,11 @@ fun AuthScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("register_password_input")
+                                )
+
+                                PasswordPolicyChecklist(
+                                    validation = uiState.passwordValidation,
+                                    isArabic = strings.isArabic
                                 )
 
                                 OutlinedTextField(
@@ -607,6 +604,14 @@ fun AuthScreen(
                                     keyboardType = KeyboardType.Password,
                                     imeAction = ImeAction.Done
                                 ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        authViewModel.signInWithEmailPassword(
+                                            isArabic = strings.isArabic,
+                                            onAuthSuccess = onAuthSuccess
+                                        )
+                                    }
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -617,7 +622,6 @@ fun AuthScreen(
                                 onClick = {
                                     authViewModel.signInWithEmailPassword(
                                         isArabic = strings.isArabic,
-                                        trySilentCredentialSignIn = { trySilentGoogleSignIn(context, credentialManager) },
                                         onAuthSuccess = onAuthSuccess
                                     )
                                 },
@@ -643,7 +647,7 @@ fun AuthScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(
@@ -675,56 +679,21 @@ fun AuthScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                FilterChip(
-                                    selected = uiState.recoverySubMode == RecoverySubMode.FORGOT_PASSWORD,
-                                    onClick = { authViewModel.selectRecoverySubMode(RecoverySubMode.FORGOT_PASSWORD) },
-                                    label = { Text(strings.recoverySubForgotPassword) },
-                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    modifier = Modifier.testTag("recovery_sub_forgot_password")
+                            if (uiState.knownAccounts.isNotEmpty() && uiState.step == AuthOtpStep.FORM_INPUT) {
+                                Text(
+                                    text = strings.savedAccountsOnDeviceLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                FilterChip(
-                                    selected = uiState.recoverySubMode == RecoverySubMode.FORGOT_EMAIL,
-                                    onClick = { authViewModel.selectRecoverySubMode(RecoverySubMode.FORGOT_EMAIL) },
-                                    label = { Text(strings.recoverySubForgotEmail) },
-                                    leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    modifier = Modifier.testTag("recovery_sub_forgot_email")
-                                )
-                            }
-
-                            if (uiState.recoverySubMode == RecoverySubMode.FORGOT_EMAIL && uiState.knownAccounts.isNotEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                    modifier = Modifier.fillMaxWidth()
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = strings.savedAccountsOnDeviceLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
+                                    uiState.knownAccounts.forEach { hint ->
+                                        AssistChip(
+                                            onClick = { authViewModel.selectKnownAccountHint(hint) },
+                                            label = { Text("${hint.displayName} (${hint.maskedEmail})") }
                                         )
-                                        uiState.knownAccounts.forEach { hint ->
-                                            OutlinedButton(
-                                                onClick = { authViewModel.selectKnownAccountHint(hint) },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .heightIn(min = 48.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${hint.displayName} • ${hint.educationLevel.localizedTitle(strings.isArabic)} • ${hint.maskedEmail}",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -771,11 +740,7 @@ fun AuthScreen(
                                 }
                             } else {
                                 OtpSentBanner(
-                                    bannerText = if (uiState.recoverySubMode == RecoverySubMode.FORGOT_EMAIL) {
-                                        strings.recoveredEmailBanner
-                                    } else {
-                                        strings.otpSentBanner
-                                    },
+                                    bannerText = strings.recoveredEmailBanner,
                                     email = uiState.email,
                                     changeEmailText = strings.changeEmail,
                                     enabled = !anyLoading,
@@ -831,6 +796,11 @@ fun AuthScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("recovery_new_password_input")
+                                )
+
+                                PasswordPolicyChecklist(
+                                    validation = uiState.newPasswordValidation,
+                                    isArabic = strings.isArabic
                                 )
 
                                 OutlinedTextField(
@@ -918,23 +888,7 @@ fun AuthScreen(
 
             OutlinedButton(
                 onClick = {
-                    authViewModel.setGoogleLoading(true)
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            authViewModel.setGoogleLoading(false)
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            authViewModel.setGoogleLoading(false)
-                            authViewModel.setErrorMessage(msg)
-                        },
-                        scope = scope,
-                        onAuthCancelled = {
-                            authViewModel.setGoogleLoading(false)
-                        }
-                    )
+                    authViewModel.notifyGoogleSignInPendingBackendUnification(strings.isArabic)
                 },
                 enabled = !anyLoading,
                 shape = RoundedCornerShape(16.dp),
@@ -946,20 +900,65 @@ fun AuthScreen(
                     .heightIn(min = 56.dp)
                     .testTag("google_sign_in_button")
             ) {
-                if (uiState.isLoadingGoogle) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(strings.signingIn)
-                } else {
-                    Text(
-                        text = strings.signInWithGoogle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Text(
+                    text = strings.signInWithGoogle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
+            Text(
+                text = if (strings.isArabic) {
+                    "تسجيل Google بانتظار توحيد التحقق المركزي في خادم FastAPI"
+                } else {
+                    "Google Sign-In awaits FastAPI token verification unification"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+internal fun PasswordPolicyChecklist(
+    validation: PasswordValidationResult,
+    isArabic: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rules = listOf(
+        validation.isLengthValid to (if (isArabic) "من 8 إلى 128 حرفاً" else "8–128 characters"),
+        validation.hasLetter to (if (isArabic) "حرف واحد على الأقل" else "At least 1 letter"),
+        validation.hasDigit to (if (isArabic) "رقم واحد على الأقل" else "At least 1 digit"),
+        validation.hasSymbol to (if (isArabic) "رمز خاص (مثل ! @ # _)" else "At least 1 symbol (e.g. !@#_)")
+    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        rules.forEach { (passed, text) ->
+            val tint = if (passed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = if (passed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tint
+                )
+            }
         }
     }
 }

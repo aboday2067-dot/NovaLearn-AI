@@ -6,8 +6,12 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
-object AdminConstants {
-    const val ADMIN_EMAIL = "aboday2067@gmail.com"
+object NovaPlatformRoles {
+    val ADMIN_ROLES = setOf("administrative_staff", "senior_administration")
+
+    fun hasAdminRole(roles: Collection<String>): Boolean {
+        return roles.any { it.trim().lowercase() in ADMIN_ROLES }
+    }
 }
 
 enum class ProgrammingLanguage(val label: String, val starterCode: String) {

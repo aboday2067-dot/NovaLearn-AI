@@ -26,17 +26,24 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -66,11 +73,14 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppStrings
 import com.example.core.AvatarImageProcessor
 import com.example.core.AvatarProcessResult
+import com.example.core.BackendSessionUser
 import com.example.core.localizedTitle
 import com.example.model.NovaWorld
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.UserAvatarView
+import com.example.viewmodel.AuthOtpStep
+import com.example.viewmodel.ProfileSecurityUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,7 +109,19 @@ fun ProfileScreen(
         themeMode: String,
         novaLiteMode: Boolean
     ) -> Unit,
-    onChangePassword: (current: String, next: String, confirm: String, onSuccessClear: () -> Unit) -> Unit = { _, _, _, _ -> },
+    sessionUser: BackendSessionUser? = null,
+    sessionExpiresAt: String? = null,
+    securityState: ProfileSecurityUiState = ProfileSecurityUiState(),
+    onRefreshSecurityOverview: () -> Unit = {},
+    onResetOtpChange: (String) -> Unit = {},
+    onResetNewPasswordChange: (String) -> Unit = {},
+    onResetConfirmPasswordChange: (String) -> Unit = {},
+    onRequestPasswordReset: () -> Unit = {},
+    onConfirmPasswordReset: () -> Unit = {},
+    onCancelPasswordReset: () -> Unit = {},
+    onRevokeSession: (String) -> Unit = {},
+    onRevokeOtherSessions: () -> Unit = {},
+    onRevokeAllSessions: () -> Unit = {},
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -539,12 +561,9 @@ fun ProfileScreen(
             }
         }
 
-        // Security & Change Password Card
-        val hasExistingPassword = !profile?.passwordHash.isNullOrBlank() && !profile?.passwordSalt.isNullOrBlank()
-        var currentPassword by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var confirmPassword by remember { mutableStateOf("") }
-        var revealPasswords by remember { mutableStateOf(false) }
+        // Backend Identity, OTP Password Reset, Active Sessions & Security Activity
+        var revealResetPasswords by remember { mutableStateOf(false) }
+        val activeEmail = sessionUser?.email ?: profile?.accountEmail.orEmpty()
 
         Card(
             shape = RoundedCornerShape(22.dp),
@@ -554,99 +573,411 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = strings.securitySectionTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = strings.securitySectionTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefreshSecurityOverview,
+                        enabled = !securityState.isLoadingSessions && !securityState.isLoadingActivity,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("profile_refresh_security_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Refresh,
+                            contentDescription = if (strings.isArabic) "تحديث بيانات الأمان" else "Refresh security overview"
+                        )
+                    }
                 }
-                if (!profile?.accountEmail.isNullOrBlank()) {
-                    Text(
-                        text = profile?.accountEmail.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+
                 Text(
                     text = strings.setPasswordSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (hasExistingPassword) {
+                if (activeEmail.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = activeEmail,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (sessionUser != null) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AssistChip(
+                                        onClick = {},
+                                        label = {
+                                            Text(
+                                                if (strings.isArabic) "الحالة: ${sessionUser.status}" else "Status: ${sessionUser.status}"
+                                            )
+                                        }
+                                    )
+                                    AssistChip(
+                                        onClick = {},
+                                        label = {
+                                            Text(
+                                                if (sessionUser.emailVerified) {
+                                                    if (strings.isArabic) "بريد موثق" else "Email Verified"
+                                                } else {
+                                                    if (strings.isArabic) "بانتظار التوثيق" else "Unverified"
+                                                }
+                                            )
+                                        }
+                                    )
+                                    sessionUser.roles.forEach { role ->
+                                        AssistChip(onClick = {}, label = { Text(role) })
+                                    }
+                                }
+                                if (!sessionExpiresAt.isNullOrBlank()) {
+                                    Text(
+                                        text = if (strings.isArabic) {
+                                            "تنتهي الجلسة: ${sessionExpiresAt.take(19).replace('T', ' ')}"
+                                        } else {
+                                            "Session expires: ${sessionExpiresAt.take(19).replace('T', ' ')}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // OTP Password Reset on Backend
+                Text(
+                    text = strings.updatePasswordButton,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+
+                if (securityState.resetError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = securityState.resetError,
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+                if (securityState.resetInfo != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = securityState.resetInfo,
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
+                if (securityState.resetStep == AuthOtpStep.FORM_INPUT) {
+                    OutlinedButton(
+                        onClick = onRequestPasswordReset,
+                        enabled = !securityState.isResettingPassword && activeEmail.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("profile_request_reset_otp_button")
+                    ) {
+                        if (securityState.isResettingPassword) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        } else {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(strings.sendRecoveryOtpButton)
+                    }
+                } else {
                     OutlinedTextField(
-                        value = currentPassword,
-                        onValueChange = { currentPassword = it },
-                        label = { Text(strings.currentPasswordLabel) },
+                        value = securityState.resetOtpCode,
+                        onValueChange = onResetOtpChange,
+                        label = { Text(strings.otpCodeLabel) },
+                        placeholder = { Text(strings.otpCodeHint) },
+                        leadingIcon = { Icon(Icons.Rounded.Pin, contentDescription = null) },
                         singleLine = true,
-                        visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        enabled = !securityState.isResettingPassword,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_reset_otp_input")
+                    )
+
+                    OutlinedTextField(
+                        value = securityState.resetNewPassword,
+                        onValueChange = onResetNewPasswordChange,
+                        label = { Text(strings.newPasswordLabel) },
+                        singleLine = true,
+                        enabled = !securityState.isResettingPassword,
+                        visualTransformation = if (revealResetPasswords) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         trailingIcon = {
                             IconButton(
-                                onClick = { revealPasswords = !revealPasswords },
+                                onClick = { revealResetPasswords = !revealResetPasswords },
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(
-                                    imageVector = if (revealPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = strings.currentPasswordLabel
+                                    imageVector = if (revealResetPasswords) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = strings.newPasswordLabel
                                 )
                             }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("profile_current_password_input")
+                            .testTag("profile_new_password_input")
+                    )
+
+                    PasswordPolicyChecklist(
+                        validation = securityState.newPasswordValidation,
+                        isArabic = strings.isArabic
+                    )
+
+                    OutlinedTextField(
+                        value = securityState.resetConfirmPassword,
+                        onValueChange = onResetConfirmPasswordChange,
+                        label = { Text(strings.confirmNewPasswordLabel) },
+                        singleLine = true,
+                        enabled = !securityState.isResettingPassword,
+                        visualTransformation = if (revealResetPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_confirm_password_input")
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onCancelPasswordReset,
+                            enabled = !securityState.isResettingPassword,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(strings.cancel)
+                        }
+                        Button(
+                            onClick = onConfirmPasswordReset,
+                            enabled = !securityState.isResettingPassword,
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_update_password_button")
+                        ) {
+                            if (securityState.isResettingPassword) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(strings.resetPasswordWithOtpButton)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Active Device Sessions
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (strings.isArabic) "الجلسات والأجهزة النشطة" else "Active Device Sessions",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                OutlinedTextField(
-                    value = newPassword,
-                    onValueChange = { newPassword = it },
-                    label = { Text(strings.newPasswordLabel) },
-                    singleLine = true,
-                    visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_new_password_input")
-                )
-
-                OutlinedTextField(
-                    value = confirmPassword,
-                    onValueChange = { confirmPassword = it },
-                    label = { Text(strings.confirmNewPasswordLabel) },
-                    singleLine = true,
-                    visualTransformation = if (revealPasswords) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_confirm_password_input")
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        onChangePassword(currentPassword, newPassword, confirmPassword) {
-                            currentPassword = ""
-                            newPassword = ""
-                            confirmPassword = ""
+                when {
+                    securityState.isLoadingSessions -> {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                    securityState.sessionsError != null -> {
+                        Text(
+                            text = securityState.sessionsError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    securityState.sessions.isEmpty() -> {
+                        Text(
+                            text = if (strings.isArabic) "لا توجد جلسات متاحة للعرض حالياً." else "No active sessions reported.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        securityState.sessions.forEach { sess ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val deviceLabel = listOfNotNull(
+                                            sess.deviceCategory?.takeIf { it.isNotBlank() },
+                                            sess.operatingSystem?.takeIf { it.isNotBlank() },
+                                            sess.browser?.takeIf { it.isNotBlank() }
+                                        ).joinToString(" • ").ifBlank { sess.id.take(8) }
+                                        Text(
+                                            text = if (sess.isCurrent) {
+                                                if (strings.isArabic) "$deviceLabel (الجلسة الحالية)" else "$deviceLabel (Current)"
+                                            } else {
+                                                deviceLabel
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${sess.status.ifBlank { "active" }} • ${sess.lastActivityAt.take(19).replace('T', ' ')}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!sess.isCurrent) {
+                                        TextButton(
+                                            onClick = { onRevokeSession(sess.id) },
+                                            enabled = !securityState.isMutatingSession,
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text(if (strings.isArabic) "إنهاء" else "Revoke")
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
-                    enabled = !isSaving && newPassword.isNotBlank() && confirmPassword.isNotBlank(),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("profile_update_password_button")
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onRevokeOtherSessions,
+                                enabled = !securityState.isMutatingSession && securityState.sessions.count { !it.isCurrent } > 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_revoke_other_sessions_button")
+                            ) {
+                                Text(if (strings.isArabic) "إنهاء الأخرى" else "Revoke Others")
+                            }
+                            OutlinedButton(
+                                onClick = onRevokeAllSessions,
+                                enabled = !securityState.isMutatingSession,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_revoke_all_sessions_button")
+                            ) {
+                                Text(if (strings.isArabic) "إنهاء الكل" else "Revoke All")
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Recent Security Activity
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.updatePasswordButton)
+                    Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (strings.isArabic) "سجل النشاط الأمني" else "Recent Security Activity",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                when {
+                    securityState.isLoadingActivity -> {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                    securityState.activityError != null -> {
+                        Text(
+                            text = securityState.activityError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    securityState.securityEvents.isEmpty() -> {
+                        Text(
+                            text = if (strings.isArabic) "لا توجد أحداث أمنية مسجلة بعد." else "No security events recorded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        securityState.securityEvents.take(5).forEach { evt ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${evt.eventType} (${evt.outcome})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = evt.createdAt.take(16).replace('T', ' '),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

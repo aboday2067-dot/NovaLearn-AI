@@ -11,7 +11,9 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
 const ADMIN_UID = "admin_uid_001";
-const ADMIN_EMAIL = "aboday2067@gmail.com";
+const ADMIN_CLAIMS = { email: "staff@novalearn.ai", role: "senior_administration" };
+const SPOOFED_ADMIN_UID = "spoofed_uid_999";
+const SPOOFED_EMAIL = "aboday2067@gmail.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -75,7 +77,8 @@ test("Unauthenticated user: cannot read or write any collection", async () => {
 test("UserProfile & Universal Lab practice_records: parity and cross-user isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_CLAIMS).firestore();
+  const spoofedDb = testEnv.authenticatedContext(SPOOFED_ADMIN_UID, { email: SPOOFED_EMAIL }).firestore();
   const created = new Date(Date.now() - 10000);
 
   await assertSucceeds(
@@ -87,8 +90,8 @@ test("UserProfile & Universal Lab practice_records: parity and cross-user isolat
       preferredLanguage: "en",
       themeMode: "light",
       novaLiteMode: false,
-      xpPoints: 100,
-      streakDays: 3,
+      xpPoints: 25,
+      streakDays: 1,
       interests: ["Physics", "AI"],
       learningGoals: ["Master Quantum Optics"],
       preferredSubjects: ["Quantum Mechanics"],
@@ -115,16 +118,23 @@ test("UserProfile & Universal Lab practice_records: parity and cross-user isolat
       })
   );
 
-  // Non-admin Bob cannot list all users or boost Alice's XP
+  // Non-admin Bob and owner Alice cannot boost XP; spoofed email without role claim is DENIED
   await assertFails(bobDb.collection("users").get());
+  await assertFails(spoofedDb.collection("users").get());
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).update({
       xpPoints: 9999,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      xpPoints: 9999,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
 
-  // Admin aboday2067@gmail.com CAN list users and award XP
+  // Backend-claimed admin CAN list users and award XP
   await assertSucceeds(adminDb.collection("users").get());
   await assertSucceeds(
     adminDb.collection("users").doc(ALICE_UID).update({
@@ -137,7 +147,8 @@ test("UserProfile & Universal Lab practice_records: parity and cross-user isolat
 test("UserDirectory & AppAnnouncement: admin-only broadcast enforcement", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_CLAIMS).firestore();
+  const spoofedDb = testEnv.authenticatedContext(SPOOFED_ADMIN_UID, { email: SPOOFED_EMAIL }).firestore();
   const now = new Date(Date.now() - 1000);
 
   await assertSucceeds(
@@ -157,7 +168,7 @@ test("UserDirectory & AppAnnouncement: admin-only broadcast enforcement", async 
   );
   await assertSucceeds(bobDb.collection("user_directory").get());
 
-  // Announcement: non-admin cannot write, admin can write, signed-in can get
+  // Announcement: non-admin & spoofed-email users cannot write, role-claimed admin can write, signed-in can get
   await assertFails(
     aliceDb.collection("app_config").doc("announcement").set({
       messageAr: "Fake",
@@ -167,12 +178,21 @@ test("UserDirectory & AppAnnouncement: admin-only broadcast enforcement", async 
       updatedAt: now,
     })
   );
+  await assertFails(
+    spoofedDb.collection("app_config").doc("announcement").set({
+      messageAr: "Spoofed",
+      messageEn: "Spoofed",
+      active: true,
+      updatedBy: SPOOFED_EMAIL,
+      updatedAt: now,
+    })
+  );
   await assertSucceeds(
     adminDb.collection("app_config").doc("announcement").set({
       messageAr: "تحديث جديد للمنصة!",
       messageEn: "New live arena update!",
       active: true,
-      updatedBy: ADMIN_EMAIL,
+      updatedBy: ADMIN_UID,
       updatedAt: now,
     })
   );
@@ -323,7 +343,7 @@ test("LiveChallenges & CallRooms: creation, leaderboard score & signaling parity
 
 test("Curricula: Admin-only creation/update/delete, public learner read & user academic scope persistence", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
-  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, ADMIN_CLAIMS).firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 1000);
 
@@ -338,7 +358,7 @@ test("Curricula: Admin-only creation/update/delete, public learner read & user a
     orderIndex: 1,
     strictScope: true,
     visibility: "PUBLIC",
-    createdBy: ADMIN_EMAIL,
+    createdBy: ADMIN_UID,
     createdAt: now,
     updatedAt: now,
   };
@@ -347,7 +367,7 @@ test("Curricula: Admin-only creation/update/delete, public learner read & user a
   await assertFails(aliceDb.collection("curricula").doc("phys_g10_u1").set(sampleDoc));
   await assertFails(unauthDb.collection("curricula").where("visibility", "==", "PUBLIC").get());
 
-  // Admin aboday2067@gmail.com can create & update
+  // Role-claimed admin can create & update
   await assertSucceeds(adminDb.collection("curricula").doc("phys_g10_u1").set(sampleDoc));
   await assertSucceeds(
     adminDb.collection("curricula").doc("phys_g10_u1").update({
@@ -388,12 +408,12 @@ test("Curricula: Admin-only creation/update/delete, public learner read & user a
   );
 });
 
-test("UserProfile credentials: owner can store/update accountEmail and password hash while peers are denied", async () => {
+test("UserProfile P0 zero-trust: forbid passwordHash/passwordSalt and lock XP/streak mutations", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
   const now = new Date(Date.now() - 1000);
 
-  await assertSucceeds(
+  // Attempting to create profile with passwordHash/passwordSalt MUST be rejected
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice",
@@ -412,18 +432,52 @@ test("UserProfile credentials: owner can store/update accountEmail and password 
     })
   );
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      passwordSalt: "ffeeddccbbaa99887766554433221100",
-      passwordHash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-      updatedAt: new Date(Date.now() - 500),
+  // Creating profile with inflated XP on signup MUST be rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      educationLevel: "SCHOOL",
+      preferredWorld: "SCHOOL",
+      preferredLanguage: "ar",
+      themeMode: "system",
+      novaLiteMode: false,
+      xpPoints: 5000,
+      streakDays: 1,
+      createdAt: now,
+      updatedAt: now,
     })
   );
 
+  // Clean profile creation succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      educationLevel: "SCHOOL",
+      preferredWorld: "SCHOOL",
+      preferredLanguage: "ar",
+      themeMode: "system",
+      novaLiteMode: false,
+      accountEmail: "alice@example.com",
+      xpPoints: 25,
+      streakDays: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Updating profile with passwordHash or streakDays MUST be rejected
   await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
-      passwordHash: "hackedhash",
-      updatedAt: new Date(Date.now() - 200),
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      passwordHash: "fedcba9876543210fedcba9876543210",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      streakDays: 365,
+      updatedAt: new Date(Date.now() - 400),
     })
   );
 });
