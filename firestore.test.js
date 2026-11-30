@@ -428,3 +428,83 @@ test("UserProfile credentials: owner can store/update accountEmail and password 
   );
 });
 
+test("WhatsApp Chat Enhancements: IMAGE messages, reply quotes, @Nova AI flag, and oversized image rejection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("study_groups").doc("grp_math").set({
+      name: "Calculus Circle",
+      world: "UNIVERSITY",
+      visibility: "PUBLIC",
+      createdBy: ALICE_UID,
+      memberIds: [ALICE_UID, BOB_UID],
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid IMAGE + reply quote message
+  await assertSucceeds(
+    aliceDb
+      .collection("study_groups")
+      .doc("grp_math")
+      .collection("messages")
+      .doc("img_msg_1")
+      .set({
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        messageType: "IMAGE",
+        text: "Derivative problem photo",
+        durationSec: 0,
+        imageBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        replyToMessageId: "prev_1",
+        replyToSenderName: "Bob",
+        replyToPreview: "Try chain rule first",
+        aiMentorReply: false,
+        createdAt: new Date(Date.now() - 1000),
+      })
+  );
+
+  // Valid @Nova AI mentor reply in group chat
+  await assertSucceeds(
+    bobDb
+      .collection("study_groups")
+      .doc("grp_math")
+      .collection("messages")
+      .doc("ai_msg_1")
+      .set({
+        senderId: BOB_UID,
+        senderName: "Nova AI",
+        messageType: "TEXT",
+        text: "Use power rule then chain rule!",
+        durationSec: 0,
+        replyToMessageId: "img_msg_1",
+        replyToSenderName: "Alice",
+        replyToPreview: "Derivative problem photo",
+        aiMentorReply: true,
+        createdAt: new Date(Date.now() - 500),
+      })
+  );
+
+  // Oversized imageBase64 (>140,000 chars) must be denied
+  await assertFails(
+    aliceDb
+      .collection("study_groups")
+      .doc("grp_math")
+      .collection("messages")
+      .doc("img_too_big")
+      .set({
+        senderId: ALICE_UID,
+        senderName: "Alice",
+        messageType: "IMAGE",
+        text: "Too large",
+        durationSec: 0,
+        imageBase64: "A".repeat(145000),
+        createdAt: new Date(Date.now() - 200),
+      })
+  );
+});
+
+

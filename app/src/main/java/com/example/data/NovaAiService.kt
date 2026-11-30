@@ -23,10 +23,17 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "NovaAiService"
 private const val AI_TIMEOUT_MS = 60_000L
+
+private fun JSONArray?.toCleanStringList(): List<String> {
+    if (this == null) return emptyList()
+    return (0 until length())
+        .mapNotNull { idx -> optString(idx, "").trim().takeIf { it.isNotEmpty() } }
+}
 
 class NovaAiService {
 
@@ -298,9 +305,9 @@ class NovaAiService {
 
         return ExplainEvaluation(
             masteryScore = json.optInt("masteryScore", 80).coerceIn(0, 100),
-            strengths = (0 until (strengthsArr?.length() ?: 0)).map { strengthsArr!!.getString(it) },
-            clarifyPoints = (0 until (clarifyArr?.length() ?: 0)).map { clarifyArr!!.getString(it) },
-            visualSteps = (0 until (stepsArr?.length() ?: 0)).map { stepsArr!!.getString(it) },
+            strengths = strengthsArr.toCleanStringList(),
+            clarifyPoints = clarifyArr.toCleanStringList(),
+            visualSteps = stepsArr.toCleanStringList(),
             nextStep = json.optString("nextStep", "")
         )
     }
@@ -330,9 +337,9 @@ class NovaAiService {
 
         return ConfusionHelp(
             simpleAnalogy = json.optString("simpleAnalogy", ""),
-            keySteps = (0 until (stepsArr?.length() ?: 0)).map { stepsArr!!.getString(it) },
+            keySteps = stepsArr.toCleanStringList(),
             diagramTitle = json.optString("diagramTitle", topic),
-            diagramNodes = (0 until (nodesArr?.length() ?: 0)).map { nodesArr!!.getString(it) },
+            diagramNodes = nodesArr.toCleanStringList(),
             recommendedLab = LabType.fromRaw(json.optString("recommendedLab")),
             labTip = json.optString("labTip", "")
         )
@@ -360,13 +367,14 @@ class NovaAiService {
         }
         val jsonString = response.text ?: throw IllegalStateException("Empty response from Nova.")
         val json = JSONObject(jsonString)
-        val arr = json.getJSONArray("questions")
-        return (0 until arr.length()).map { idx ->
-            val q = arr.getJSONObject(idx)
-            val optsArr = q.getJSONArray("options")
-            val opts = (0 until optsArr.length()).map { optsArr.getString(it) }
+        val arr = json.optJSONArray("questions") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { idx ->
+            val q = arr.optJSONObject(idx) ?: return@mapNotNull null
+            val opts = q.optJSONArray("options").toCleanStringList()
+            val qText = q.optString("question", "").trim()
+            if (qText.isEmpty() || opts.isEmpty()) return@mapNotNull null
             ChallengeQuestion(
-                question = q.getString("question"),
+                question = qText,
                 options = opts,
                 correctIndex = q.optInt("correctIndex", 0).coerceIn(0, (opts.size - 1).coerceAtLeast(0)),
                 explanation = q.optString("explanation", "")
@@ -402,12 +410,14 @@ class NovaAiService {
         val pairs = buildList {
             val count = minOf(qArr?.length() ?: 0, aArr?.length() ?: 0)
             for (i in 0 until count) {
-                add(qArr!!.getString(i) to aArr!!.getString(i))
+                val q = qArr?.optString(i, "").orEmpty().trim()
+                val a = aArr?.optString(i, "").orEmpty().trim()
+                if (q.isNotEmpty() && a.isNotEmpty()) add(q to a)
             }
         }
         return CurriculumExamPrep(
             title = json.optString("title", subjectName),
-            keyFormulasOrConcepts = (0 until (conceptsArr?.length() ?: 0)).map { conceptsArr!!.getString(it) },
+            keyFormulasOrConcepts = conceptsArr.toCleanStringList(),
             rapidQaPairs = pairs,
             examTip = json.optString("examTip", "")
         )
@@ -506,14 +516,26 @@ class NovaAiService {
             val msg = e.localizedMessage.orEmpty()
             return when {
                 e is TimeoutCancellationException ->
-                    if (isArabic) "انتهت مهلة استجابة نوفا (60 ثانية). يرجى المحاولة مرة أخرى."
-                    else "Nova timed out after 60 seconds. Please try again."
-                msg.contains("App Check", ignoreCase = true) ->
+                    if (isArabic) "انتهت مهلة استجابة نوفا (60 ثانية). تحقق من سرعة الإنترنت وحاول مرة أخرى."
+                    else "Nova timed out after 60 seconds. Check your connection and try again."
+                msg.contains("App Check", ignoreCase = true) ||
+                    msg.contains("attestation", ignoreCase = true) ||
+                    msg.contains("403", ignoreCase = true) ->
                     if (isArabic) {
-                        "رمز Firebase App Check غير مسجل لهذا الهاتف (نسخة Debug). افتح الملف الشخصي ← لوحة الإدارة لنسخ رمز التطوير (Debug Token) وإضافته في Firebase Console."
+                        "يلزم توثيق App Check في نسخة التطوير (Debug APK): افتح الملف الشخصي ← لوحة الإدارة لنسخ رمز Debug UUID وإضافته في Firebase Console (بينما نسخة Release تعمل تلقائياً للجميع عبر reCAPTCHA)."
                     } else {
-                        "Firebase App Check token isn't registered for this debug phone build. Open Profile -> Admin Dashboard to copy this device's Debug Token and register it in Firebase Console."
+                        "App Check verification required for sideloaded Debug APKs: open Profile -> Admin Console to copy this phone's Debug UUID into Firebase Console (Production Release builds verify automatically via reCAPTCHA)."
                     }
+                msg.contains("429", ignoreCase = true) ||
+                    msg.contains("quota", ignoreCase = true) ||
+                    msg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ->
+                    if (isArabic) "تم بلوغ الحد المؤقت لطلبات الذكاء الاصطناعي. انتظر دقيقة واحدة ثم أعد المحاولة."
+                    else "AI rate limit reached temporarily. Please wait a minute and retry."
+                msg.contains("UnknownHost", ignoreCase = true) ||
+                    msg.contains("Unable to resolve host", ignoreCase = true) ||
+                    msg.contains("ConnectException", ignoreCase = true) ->
+                    if (isArabic) "لا يوجد اتصال مستقر بالإنترنت حالياً. تأكد من الشبكة وأعد المحاولة."
+                    else "No stable internet connection detected. Please check your network and retry."
                 else -> msg.ifBlank { if (isArabic) "تعذر الاتصال بنوفا حالياً." else "Unable to reach Nova right now." }
             }
         }

@@ -1,11 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Card
@@ -50,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,11 +63,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AdvancedStrings
 import com.example.core.AppStrings
+import com.example.core.LiveSpeechHelper
 import com.example.core.localizedTitle
 import com.example.model.DebateMessage
 import com.example.model.NovaWorld
@@ -85,6 +93,7 @@ fun SocraticDebateScreen(
     onSubmitArgument: (thesis: String, argument: String) -> Unit,
     onSaveSynthesis: (thesis: String) -> Unit,
     onSpeakOrStop: (utteranceId: String, text: String) -> Unit,
+    voiceAutoSend: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -109,6 +118,14 @@ fun SocraticDebateScreen(
 
     var thesisText by remember(starters) { mutableStateOf(starters.first()) }
     var argumentInput by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val speechHelper = remember(context) { LiveSpeechHelper(context.applicationContext) }
+    val isListening by speechHelper.isListening.collectAsStateWithLifecycle()
+    val partialSpeech by speechHelper.partialText.collectAsStateWithLifecycle()
+
+    DisposableEffect(speechHelper) {
+        onDispose { speechHelper.release() }
+    }
 
     LaunchedEffect(Unit) {
         onEnterScreen(thesisText)
@@ -122,9 +139,39 @@ fun SocraticDebateScreen(
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                argumentInput = if (argumentInput.isBlank()) spoken else "$argumentInput $spoken"
+                if (voiceAutoSend && thesisText.isNotBlank() && !isLoading) {
+                    onSubmitArgument(thesisText, spoken)
+                } else {
+                    argumentInput = if (argumentInput.isBlank()) spoken else "$argumentInput $spoken"
+                }
             }
         }
+    }
+
+    val launchSpeechOrFallback: () -> Unit = {
+        if (isListening) {
+            speechHelper.stopListening()
+        } else if (speechHelper.isAvailable()) {
+            speechHelper.startListening(strings.isArabic) { spoken ->
+                if (voiceAutoSend && thesisText.isNotBlank() && !isLoading) {
+                    onSubmitArgument(thesisText, spoken)
+                } else {
+                    argumentInput = if (argumentInput.isBlank()) spoken else "$argumentInput $spoken"
+                }
+            }
+        } else {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (strings.isArabic) "ar-SA" else "en-US")
+            }
+            runCatching { speechLauncher.launch(intent) }
+        }
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchSpeechOrFallback()
     }
 
     Column(
@@ -426,27 +473,44 @@ fun SocraticDebateScreen(
             tonalElevation = 3.dp,
             color = MaterialTheme.colorScheme.surface
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (strings.isArabic) "ar-SA" else "en-US")
-                        }
-                        runCatching { speechLauncher.launch(intent) }
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("debate_voice_input_button")
-                ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = strings.voiceInput, tint = MaterialTheme.colorScheme.secondary)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isListening) {
+                    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = partialSpeech.ifBlank {
+                                if (strings.isArabic) "تحدث الآن لتقديم حجتك في المناظرة..." else "Speak your debate argument..."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
                 }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            val hasPerm = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) launchSpeechOrFallback()
+                            else audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("debate_voice_input_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                            contentDescription = strings.voiceInput,
+                            tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                        )
+                    }
 
                 OutlinedTextField(
                     value = argumentInput,
@@ -474,6 +538,7 @@ fun SocraticDebateScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.send, tint = MaterialTheme.colorScheme.primary)
                 }
+            }
             }
         }
     }

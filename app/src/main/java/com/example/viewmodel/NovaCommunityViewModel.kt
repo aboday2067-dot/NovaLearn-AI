@@ -1,11 +1,18 @@
 package com.example.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AvatarImageProcessor
+import com.example.core.AvatarProcessResult
+import com.example.core.DocumentExtractorHelper
 import com.example.data.NovaAiService
 import com.example.data.NovaCommunityRepository
 import com.example.data.NovaFirestoreRepository
+import com.example.data.NovaStudyAiService
+import com.example.model.AiHealthReport
 import com.example.model.AppAnnouncement
 import com.example.model.ChallengeParticipant
 import com.example.model.ChatMessageType
@@ -21,6 +28,7 @@ import com.example.model.UserProfile
 import com.example.model.WhatsAppMessage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +42,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "NovaCommunityVM"
 private const val STOP_TIMEOUT_MS = 5000L
@@ -42,6 +51,7 @@ class NovaCommunityViewModel(
     private val communityRepo: NovaCommunityRepository,
     private val firestoreRepo: NovaFirestoreRepository,
     private val aiService: NovaAiService,
+    private val studyAiService: NovaStudyAiService,
     private val currentUserId: String,
     private val isAdmin: Boolean
 ) : ViewModel() {
@@ -146,6 +156,15 @@ class NovaCommunityViewModel(
     private val _isCreatingChallenge = MutableStateFlow(false)
     val isCreatingChallenge: StateFlow<Boolean> = _isCreatingChallenge.asStateFlow()
 
+    private val _isNovaReplyingInChat = MutableStateFlow(false)
+    val isNovaReplyingInChat: StateFlow<Boolean> = _isNovaReplyingInChat.asStateFlow()
+
+    private val _aiHealthState = MutableStateFlow<UiState<AiHealthReport>>(UiState.Idle)
+    val aiHealthState: StateFlow<UiState<AiHealthReport>> = _aiHealthState.asStateFlow()
+
+    private val _isImportingBook = MutableStateFlow(false)
+    val isImportingBook: StateFlow<Boolean> = _isImportingBook.asStateFlow()
+
     fun createGroup(
         name: String,
         description: String,
@@ -202,9 +221,12 @@ class NovaCommunityViewModel(
     fun sendTextMessage(
         isGroup: Boolean,
         targetId: String,
+        roomTitle: String,
+        world: NovaWorld,
         senderName: String,
         senderAvatar: String?,
         text: String,
+        replyTo: WhatsAppMessage? = null,
         isArabic: Boolean
     ) {
         if (text.isBlank()) return
@@ -215,13 +237,147 @@ class NovaCommunityViewModel(
                 senderName = senderName,
                 senderAvatar = senderAvatar,
                 type = ChatMessageType.TEXT,
-                text = text
+                text = text,
+                replyToMessageId = replyTo?.id,
+                replyToSenderName = replyTo?.senderName,
+                replyToPreview = replyTo?.text?.take(150)
             )
             if (res.isFailure) {
                 _feedbackMessage.tryEmit(
                     res.exceptionOrNull()?.localizedMessage
                         ?: if (isArabic) "فشل إرسال الرسالة" else "Failed to send message"
                 )
+            } else {
+                val mentionsNova = text.contains("@نوفا", ignoreCase = true) ||
+                    text.contains("@nova", ignoreCase = true)
+                if (mentionsNova) {
+                    triggerNovaChatReply(
+                        isGroup = isGroup,
+                        targetId = targetId,
+                        roomTitle = roomTitle,
+                        world = world,
+                        question = text,
+                        replyToSender = senderName,
+                        replyToMsgId = null,
+                        isArabic = isArabic
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendImageMessage(
+        context: Context,
+        uri: Uri,
+        isGroup: Boolean,
+        targetId: String,
+        senderName: String,
+        senderAvatar: String?,
+        caption: String,
+        replyTo: WhatsAppMessage? = null,
+        isArabic: Boolean
+    ) {
+        viewModelScope.launch {
+            val processed = withContext(Dispatchers.IO) {
+                AvatarImageProcessor.processChatPhoto(context, uri)
+            }
+            when (processed) {
+                is AvatarProcessResult.Error -> {
+                    _feedbackMessage.tryEmit(if (isArabic) processed.messageAr else processed.messageEn)
+                }
+                is AvatarProcessResult.Success -> {
+                    val label = caption.trim().ifBlank { if (isArabic) "صورة مسألة / ملاحظة" else "Shared study photo" }
+                    val res = communityRepo.sendMessage(
+                        isGroup = isGroup,
+                        targetId = targetId,
+                        senderName = senderName,
+                        senderAvatar = senderAvatar,
+                        type = ChatMessageType.IMAGE,
+                        text = label,
+                        imageBase64 = processed.dataUri,
+                        replyToMessageId = replyTo?.id,
+                        replyToSenderName = replyTo?.senderName,
+                        replyToPreview = replyTo?.text?.take(150)
+                    )
+                    if (res.isFailure) {
+                        _feedbackMessage.tryEmit(
+                            res.exceptionOrNull()?.localizedMessage
+                                ?: if (isArabic) "تعذر إرسال الصورة" else "Failed to send photo"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun askNovaInChat(
+        isGroup: Boolean,
+        targetId: String,
+        roomTitle: String,
+        world: NovaWorld,
+        senderName: String,
+        senderAvatar: String?,
+        question: String,
+        isArabic: Boolean
+    ) {
+        val cleanQ = question.trim().ifBlank {
+            if (isArabic) "@نوفا اشرحي لنا آخر فكرة أو سؤال في هذه الدردشة باختصار"
+            else "@Nova summarize or answer the latest question in this study chat"
+        }
+        viewModelScope.launch {
+            communityRepo.sendMessage(
+                isGroup = isGroup,
+                targetId = targetId,
+                senderName = senderName,
+                senderAvatar = senderAvatar,
+                type = ChatMessageType.TEXT,
+                text = cleanQ
+            )
+            triggerNovaChatReply(
+                isGroup = isGroup,
+                targetId = targetId,
+                roomTitle = roomTitle,
+                world = world,
+                question = cleanQ,
+                replyToSender = senderName,
+                replyToMsgId = null,
+                isArabic = isArabic
+            )
+        }
+    }
+
+    private fun triggerNovaChatReply(
+        isGroup: Boolean,
+        targetId: String,
+        roomTitle: String,
+        world: NovaWorld,
+        question: String,
+        replyToSender: String,
+        replyToMsgId: String?,
+        isArabic: Boolean
+    ) {
+        if (_isNovaReplyingInChat.value) return
+        _isNovaReplyingInChat.value = true
+        viewModelScope.launch {
+            try {
+                val recent = (_activeMessagesState.value as? UiState.Success)?.data.orEmpty()
+                val answer = studyAiService.replyInStudyChat(roomTitle, world, recent, question, isArabic)
+                communityRepo.sendMessage(
+                    isGroup = isGroup,
+                    targetId = targetId,
+                    senderName = if (isArabic) "نوفا (المساعد الذكي)" else "Nova (AI Mentor)",
+                    senderAvatar = null,
+                    type = ChatMessageType.TEXT,
+                    text = answer,
+                    replyToMessageId = replyToMsgId,
+                    replyToSenderName = replyToSender,
+                    replyToPreview = question.take(150),
+                    aiMentorReply = true
+                )
+            } catch (e: Exception) {
+                _feedbackMessage.tryEmit(NovaAiService.mapFriendlyError(e, isArabic))
+            } finally {
+                _isNovaReplyingInChat.value = false
             }
         }
     }
@@ -493,6 +649,49 @@ class NovaCommunityViewModel(
                     res.exceptionOrNull()?.localizedMessage ?: "Seed failed"
                 }
             )
+        }
+    }
+
+    fun adminRunAiHealthCheck(context: Context, isArabic: Boolean) {
+        if (!isAdmin) return
+        _aiHealthState.value = UiState.Loading
+        viewModelScope.launch {
+            val report = studyAiService.pingAiHealth(context.applicationContext, isArabic)
+            _aiHealthState.value = UiState.Success(report)
+        }
+    }
+
+    fun adminImportCurriculumDocument(
+        context: Context,
+        uri: Uri,
+        world: NovaWorld,
+        subjectHint: String,
+        isArabic: Boolean,
+        onExtracted: (suggestedUnit: String, syllabusText: String) -> Unit
+    ) {
+        if (!isAdmin || _isImportingBook.value) return
+        _isImportingBook.value = true
+        viewModelScope.launch {
+            try {
+                val doc = DocumentExtractorHelper.extractFromUri(context.applicationContext, uri)
+                val (unitTitle, syllabus) = studyAiService.parseImportedBookText(
+                    rawText = doc.rawText,
+                    pageBitmaps = doc.pageBitmaps,
+                    world = world,
+                    subjectHint = subjectHint.ifBlank { doc.fileName },
+                    isArabic = isArabic
+                )
+                doc.pageBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                onExtracted(unitTitle, syllabus)
+                _feedbackMessage.tryEmit(
+                    if (isArabic) "تم استخراج المنهج من ${doc.fileName} بنجاح!"
+                    else "Extracted syllabus from ${doc.fileName}!"
+                )
+            } catch (e: Exception) {
+                _feedbackMessage.tryEmit(NovaAiService.mapFriendlyError(e, isArabic))
+            } finally {
+                _isImportingBook.value = false
+            }
         }
     }
 }

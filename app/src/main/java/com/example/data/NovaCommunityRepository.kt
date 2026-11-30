@@ -301,13 +301,20 @@ class NovaCommunityRepository(
         text: String,
         durationSec: Int = 0,
         audioBase64: String? = null,
+        imageBase64: String? = null,
+        replyToMessageId: String? = null,
+        replyToSenderName: String? = null,
+        replyToPreview: String? = null,
+        aiMentorReply: Boolean = false,
         challengeId: String? = null
     ): Result<Unit> {
         val rootCol = if (isGroup) "study_groups" else "direct_chats"
         var path = "$rootCol/$targetId/messages"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(2000).ifEmpty { "Message" }
+            val cleanText = text.trim().take(2000).ifEmpty {
+                if (type == ChatMessageType.IMAGE) "Photo" else "Message"
+            }
             val msgRef = db.collection(rootCol).document(targetId).collection("messages").document()
             path = msgRef.path
             val payload = mapOf(
@@ -318,6 +325,11 @@ class NovaCommunityRepository(
                 "text" to cleanText,
                 "durationSec" to durationSec.coerceIn(0, 600).toLong(),
                 "audioBase64" to audioBase64?.takeIf { it.length <= 350_000 },
+                "imageBase64" to imageBase64?.takeIf { it.length <= 140_000 },
+                "replyToMessageId" to replyToMessageId?.trim()?.takeIf { it.isNotEmpty() }?.take(128),
+                "replyToSenderName" to replyToSenderName?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+                "replyToPreview" to replyToPreview?.trim()?.takeIf { it.isNotEmpty() }?.take(160),
+                "aiMentorReply" to aiMentorReply,
                 "challengeId" to challengeId?.take(128),
                 "createdAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }

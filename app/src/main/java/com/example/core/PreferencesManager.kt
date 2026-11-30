@@ -19,6 +19,9 @@ data class LocalAppPreferences(
     val themeMode: String = "system",
     val novaLiteMode: Boolean = false,
     val novaAutoVoice: Boolean = true,
+    val voiceAutoSend: Boolean = true,
+    val studyPlanJson: String = "[]",
+    val studyReminderEnabled: Boolean = false,
     val welcomedUids: Set<String> = emptySet()
 )
 
@@ -55,6 +58,9 @@ class PreferencesManager(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val NOVA_LITE = booleanPreferencesKey("nova_lite_mode")
         val NOVA_AUTO_VOICE = booleanPreferencesKey("nova_auto_voice")
+        val VOICE_AUTO_SEND = booleanPreferencesKey("voice_auto_send")
+        val STUDY_PLAN_JSON = stringPreferencesKey("study_plan_json")
+        val STUDY_REMINDER_ENABLED = booleanPreferencesKey("study_reminder_enabled")
         val WELCOMED_UIDS = stringSetPreferencesKey("welcomed_uids")
         val KNOWN_ACCOUNTS_JSON = stringPreferencesKey("known_accounts_json")
         val PENDING_REGISTRATION_JSON = stringPreferencesKey("pending_registration_json")
@@ -67,6 +73,9 @@ class PreferencesManager(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE] ?: "system",
             novaLiteMode = prefs[Keys.NOVA_LITE] ?: false,
             novaAutoVoice = prefs[Keys.NOVA_AUTO_VOICE] ?: true,
+            voiceAutoSend = prefs[Keys.VOICE_AUTO_SEND] ?: true,
+            studyPlanJson = prefs[Keys.STUDY_PLAN_JSON] ?: "[]",
+            studyReminderEnabled = prefs[Keys.STUDY_REMINDER_ENABLED] ?: false,
             welcomedUids = prefs[Keys.WELCOMED_UIDS] ?: emptySet()
         )
     }
@@ -95,6 +104,24 @@ class PreferencesManager(private val context: Context) {
     suspend fun setNovaAutoVoice(enabled: Boolean) {
         context.novaPrefsDataStore.edit { prefs ->
             prefs[Keys.NOVA_AUTO_VOICE] = enabled
+        }
+    }
+
+    suspend fun setVoiceAutoSend(enabled: Boolean) {
+        context.novaPrefsDataStore.edit { prefs ->
+            prefs[Keys.VOICE_AUTO_SEND] = enabled
+        }
+    }
+
+    suspend fun setStudyPlanJson(json: String) {
+        context.novaPrefsDataStore.edit { prefs ->
+            prefs[Keys.STUDY_PLAN_JSON] = json
+        }
+    }
+
+    suspend fun setStudyReminderEnabled(enabled: Boolean) {
+        context.novaPrefsDataStore.edit { prefs ->
+            prefs[Keys.STUDY_REMINDER_ENABLED] = enabled
         }
     }
 

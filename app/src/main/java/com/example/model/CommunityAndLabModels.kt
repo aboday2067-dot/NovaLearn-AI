@@ -136,6 +136,7 @@ data class DirectChatThread(
 enum class ChatMessageType {
     TEXT,
     VOICE_NOTE,
+    IMAGE,
     CHALLENGE_INVITE,
     CALL_EVENT;
 
@@ -156,6 +157,11 @@ data class WhatsAppMessage(
     val text: String = "",
     val durationSec: Long = 0L,
     val audioBase64: String? = null,
+    val imageBase64: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToSenderName: String? = null,
+    val replyToPreview: String? = null,
+    val aiMentorReply: Boolean = false,
     val challengeId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )

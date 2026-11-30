@@ -8,6 +8,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.tasks.await
 
 private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
@@ -98,5 +99,19 @@ fun triggerAppCheckDebugTokenLookup(context: Context, onResult: (secretUuid: Str
             }
     } catch (e: Exception) {
         onResult(readAppCheckDebugSecret(context), e.localizedMessage)
+    }
+}
+
+suspend fun diagnoseAppCheckStatus(context: Context): Triple<Boolean, Boolean, String?> {
+    val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+    val hasRecaptchaKey = resId != 0 && context.getString(resId).isNotBlank()
+    return try {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        val tokenResult = FirebaseAppCheck.getInstance().getAppCheckToken(false).await()
+        Triple(hasRecaptchaKey, tokenResult.token.isNotBlank(), null)
+    } catch (e: Exception) {
+        Triple(hasRecaptchaKey, false, e.localizedMessage ?: "App Check token retrieval failed")
     }
 }

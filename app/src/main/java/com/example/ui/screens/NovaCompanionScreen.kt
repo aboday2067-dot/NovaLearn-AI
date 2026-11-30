@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,13 +29,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.VolumeUp
@@ -50,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,8 +70,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.AppStrings
+import com.example.core.LiveSpeechHelper
 import com.example.core.localizedDesc
 import com.example.core.localizedTitle
 import com.example.model.NovaChatMessage
@@ -92,11 +101,22 @@ fun NovaCompanionScreen(
     onSendMessage: (String) -> Unit,
     onSaveNote: (topic: String, content: String) -> Unit,
     onDeleteNote: (String) -> Unit,
+    voiceAutoSend: Boolean = true,
+    onToggleVoiceAutoSend: (Boolean) -> Unit = {},
+    onOpenMindMap: () -> Unit = {},
     lockedScopeLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
     val context = LocalContext.current
+    val speechHelper = remember(context) { LiveSpeechHelper(context.applicationContext) }
+    val isListening by speechHelper.isListening.collectAsStateWithLifecycle()
+    val partialSpeech by speechHelper.partialText.collectAsStateWithLifecycle()
+    val speechError by speechHelper.lastError.collectAsStateWithLifecycle()
+
+    DisposableEffect(speechHelper) {
+        onDispose { speechHelper.release() }
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -106,8 +126,42 @@ fun NovaCompanionScreen(
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+                if (voiceAutoSend && !isStreaming) {
+                    onSendMessage(spoken)
+                } else {
+                    inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+                }
             }
+        }
+    }
+
+    val launchSpeechOrFallback: () -> Unit = {
+        if (isListening) {
+            speechHelper.stopListening()
+        } else if (speechHelper.isAvailable()) {
+            speechHelper.startListening(strings.isArabic) { spoken ->
+                if (voiceAutoSend && !isStreaming) {
+                    onSendMessage(spoken)
+                } else {
+                    inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
+                }
+            }
+        } else {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (strings.isArabic) "ar-SA" else "en-US")
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                speechLauncher.launch(intent)
+            }
+        }
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchSpeechOrFallback()
         }
     }
 
@@ -148,6 +202,23 @@ fun NovaCompanionScreen(
                             },
                             label = { Text(strings.novaAutoVoiceLabel) },
                             modifier = Modifier.testTag("nova_auto_voice_toggle")
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = voiceAutoSend,
+                            onClick = { onToggleVoiceAutoSend(!voiceAutoSend) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(if (strings.isArabic) "إرسال صوتي تلقائي" else "Auto-Send Mic")
+                            },
+                            modifier = Modifier.testTag("nova_voice_autosend_toggle")
                         )
                     }
                 }
@@ -469,6 +540,33 @@ fun NovaCompanionScreen(
                             modifier = Modifier.testTag("nova_quick_progress_chip")
                         )
                     }
+                    item {
+                        AssistChip(
+                            onClick = onOpenMindMap,
+                            leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(if (strings.isArabic) "خريطة ذهنية" else "Mind Map") },
+                            modifier = Modifier.testTag("nova_quick_mindmap_chip")
+                        )
+                    }
+                }
+                if (isListening || !speechError.isNullOrBlank()) {
+                    Surface(
+                        color = if (isListening) MaterialTheme.colorScheme.tertiaryContainer
+                        else MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = when {
+                                isListening && partialSpeech.isNotBlank() -> partialSpeech
+                                isListening -> if (strings.isArabic) "أستمع إليك الآن... تحدث مع نوفا" else "Listening... Speak to Nova"
+                                else -> speechError.orEmpty()
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isListening) MaterialTheme.colorScheme.onTertiaryContainer
+                            else MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
                 }
                 Row(
                 modifier = Modifier
@@ -486,23 +584,23 @@ fun NovaCompanionScreen(
                     trailingIcon = {
                         IconButton(
                             onClick = {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                                    )
-                                    putExtra(
-                                        RecognizerIntent.EXTRA_LANGUAGE,
-                                        if (strings.isArabic) "ar-SA" else "en-US"
-                                    )
-                                }
-                                if (intent.resolveActivity(context.packageManager) != null) {
-                                    speechLauncher.launch(intent)
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    launchSpeechOrFallback()
+                                } else {
+                                    audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 }
                             },
-                            modifier = Modifier.testTag("nova_voice_input_button")
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("nova_voice_input_button")
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = strings.voiceInput)
+                            Icon(
+                                imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = strings.voiceInput,
+                                tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
                         }
                     },
                     modifier = Modifier

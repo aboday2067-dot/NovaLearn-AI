@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,11 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -61,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AvatarImageProcessor
 import com.example.core.VoiceNoteAudioHelper
 import com.example.model.ChatMessageType
 import com.example.model.LiveCallRoom
@@ -89,9 +97,12 @@ fun WhatsAppChatRoomScreen(
     currentUserId: String,
     messagesState: UiState<List<WhatsAppMessage>>,
     activeCallForRoom: LiveCallRoom?,
+    isNovaReplying: Boolean = false,
     onBack: () -> Unit,
-    onSendText: (String) -> Unit,
+    onSendText: (text: String, replyTo: WhatsAppMessage?) -> Unit,
     onSendVoiceNote: (durationSec: Int, audioBase64: String) -> Unit,
+    onSendImage: (uri: Uri, caption: String, replyTo: WhatsAppMessage?) -> Unit = { _, _, _ -> },
+    onAskNovaInChat: (prompt: String) -> Unit = {},
     onStartAudioCall: () -> Unit,
     onStartVideoCall: () -> Unit,
     onJoinActiveCall: (LiveCallRoom) -> Unit,
@@ -105,6 +116,19 @@ fun WhatsAppChatRoomScreen(
     var recordSeconds by remember { mutableIntStateOf(0) }
     var draftText by remember { mutableStateOf("") }
     var micError by remember { mutableStateOf<String?>(null) }
+    var replyTarget by remember { mutableStateOf<WhatsAppMessage?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val caption = draftText.trim()
+            val reply = replyTarget
+            draftText = ""
+            replyTarget = null
+            onSendImage(uri, caption, reply)
+        }
+    }
 
     DisposableEffect(voiceHelper) {
         onDispose { voiceHelper.release() }
@@ -200,6 +224,27 @@ fun WhatsAppChatRoomScreen(
                     )
                 }
 
+                IconButton(
+                    onClick = {
+                        val q = draftText.trim()
+                        draftText = ""
+                        onAskNovaInChat(q)
+                    },
+                    enabled = !isNovaReplying,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_room_ask_nova")
+                ) {
+                    if (isNovaReplying) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = if (isArabic) "اسأل @نوفا" else "Ask @Nova",
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onStartAudioCall,
                     modifier = Modifier
@@ -307,6 +352,7 @@ fun WhatsAppChatRoomScreen(
                                     isGroup = isGroup,
                                     isArabic = isArabic,
                                     isPlayingVoice = playingMessageId == msg.id,
+                                    onReply = { replyTarget = msg },
                                     onToggleVoiceNote = {
                                         voiceHelper.playOrStopBase64(msg.id, msg.audioBase64)
                                     },
@@ -327,6 +373,41 @@ fun WhatsAppChatRoomScreen(
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
+            }
+        }
+
+        // Reply Quote Preview Banner
+        replyTarget?.let { target ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isArabic) "رد على ${target.senderName}" else "Replying to ${target.senderName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = target.text.ifBlank { if (isArabic) "رسالة وسائط" else "Media message" },
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { replyTarget = null },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = if (isArabic) "إلغاء الرد" else "Cancel reply")
+                    }
+                }
             }
         }
 
@@ -379,15 +460,32 @@ fun WhatsAppChatRoomScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    IconButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("whatsapp_photo_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Image,
+                            contentDescription = if (isArabic) "إرسال صورة مسألة" else "Send problem photo",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
                     OutlinedTextField(
                         value = draftText,
                         onValueChange = { draftText = it },
                         placeholder = {
-                            Text(if (isArabic) "اكتب رسالة..." else "Message...")
+                            Text(if (isArabic) "رسالة... أو اكتب @نوفا" else "Message or @Nova...")
                         },
                         maxLines = 4,
                         shape = RoundedCornerShape(24.dp),
@@ -400,8 +498,10 @@ fun WhatsAppChatRoomScreen(
                         FilledIconButton(
                             onClick = {
                                 val txt = draftText
+                                val rep = replyTarget
                                 draftText = ""
-                                onSendText(txt)
+                                replyTarget = null
+                                onSendText(txt, rep)
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -445,11 +545,13 @@ private fun WhatsAppBubble(
     isGroup: Boolean,
     isArabic: Boolean,
     isPlayingVoice: Boolean,
+    onReply: () -> Unit,
     onToggleVoiceNote: () -> Unit,
     onOpenChallenge: (String) -> Unit
 ) {
     val msgType = ChatMessageType.fromRaw(msg.messageType)
     val bubbleColor = when {
+        msg.aiMentorReply -> MaterialTheme.colorScheme.tertiaryContainer
         msgType == ChatMessageType.CALL_EVENT -> MaterialTheme.colorScheme.secondaryContainer
         isMine -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -478,22 +580,79 @@ private fun WhatsAppBubble(
             ),
             color = bubbleColor,
             tonalElevation = 1.dp,
-            modifier = Modifier.widthIn(max = 296.dp)
+            modifier = Modifier.widthIn(max = 304.dp)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if ((isGroup || !isMine) && msgType != ChatMessageType.CALL_EVENT) {
-                    Text(
-                        text = msg.senderName,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                if ((isGroup || !isMine || msg.aiMentorReply) && msgType != ChatMessageType.CALL_EVENT) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (msg.aiMentorReply) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = msg.senderName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (msg.aiMentorReply) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Quoted Reply Snippet
+                if (!msg.replyToSenderName.isNullOrBlank() && !msg.replyToPreview.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                            Text(
+                                text = msg.replyToSenderName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = msg.replyToPreview,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
 
                 when (msgType) {
+                    ChatMessageType.IMAGE -> {
+                        val bmp = remember(msg.imageBase64) {
+                            AvatarImageProcessor.decodeAvatarBitmap(msg.imageBase64)
+                        }
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp,
+                                contentDescription = msg.text.ifBlank { "Shared image" },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                        }
+                        if (msg.text.isNotBlank()) {
+                            Text(text = msg.text, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                     ChatMessageType.VOICE_NOTE -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -547,6 +706,19 @@ private fun WhatsAppBubble(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (msgType != ChatMessageType.CALL_EVENT) {
+                        IconButton(
+                            onClick = onReply,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Reply,
+                                contentDescription = if (isArabic) "رد" else "Reply",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Text(
                         text = timeFormatted,
                         style = MaterialTheme.typography.labelSmall,

@@ -36,10 +36,13 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Home
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -109,6 +113,7 @@ import com.example.data.NovaAdvancedAiService
 import com.example.data.NovaAiService
 import com.example.data.NovaCommunityRepository
 import com.example.data.NovaFirestoreRepository
+import com.example.data.NovaStudyAiService
 import com.example.data.attemptAutoSignIn
 import com.example.data.authStateFlow
 import com.example.data.signOutUser
@@ -122,12 +127,15 @@ import com.example.ui.components.AdaptiveChallengeDialog
 import com.example.ui.components.ConfusionHelpSheet
 import com.example.ui.components.ExplainItBackSheet
 import com.example.ui.components.GlobalNovaHeader
+import com.example.ui.components.MindMapSheet
 import com.example.ui.components.NovaWelcomeDialog
 import com.example.ui.components.UserAvatarView
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommunityScreen
 import com.example.ui.screens.DiscoverHomeScreen
+import com.example.ui.screens.FlashcardsAndExamScreen
+import com.example.ui.screens.LeaderboardAndBadgesScreen
 import com.example.ui.screens.LessonCatalogScreen
 import com.example.ui.screens.LessonDetailScreen
 import com.example.ui.screens.LiveCallScreen
@@ -138,11 +146,13 @@ import com.example.ui.screens.NovaVisualLensScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SocraticDebateScreen
 import com.example.ui.screens.SpacedMasteryScreen
+import com.example.ui.screens.StudyPlannerScreen
 import com.example.ui.screens.TeachNovaScreen
 import com.example.ui.screens.WhatsAppChatRoomScreen
 import com.example.ui.theme.NovaLearnTheme
 import com.example.viewmodel.NovaAdvancedViewModel
 import com.example.viewmodel.NovaCommunityViewModel
+import com.example.viewmodel.NovaStudyToolsViewModel
 import com.example.viewmodel.NovaViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -156,6 +166,9 @@ private const val ROUTE_VISUAL_LENS = "visual_lens"
 private const val ROUTE_TEACH_NOVA = "teach_nova"
 private const val ROUTE_SPACED_RADAR = "spaced_radar"
 private const val ROUTE_DEBATE_ARENA = "debate_arena"
+private const val ROUTE_FLASHCARDS_EXAM = "flashcards_exam"
+private const val ROUTE_STUDY_PLANNER = "study_planner"
+private const val ROUTE_LEADERBOARD_BADGES = "leaderboard_badges"
 private const val ROUTE_NOVA = "nova"
 private const val ROUTE_LAB = "lab"
 private const val ROUTE_COMMUNITY = "community"
@@ -316,8 +329,27 @@ private fun AuthenticatedNovaShell(
                     communityRepo = NovaCommunityRepository(db),
                     firestoreRepo = NovaFirestoreRepository(db),
                     aiService = NovaAiService(),
+                    studyAiService = NovaStudyAiService(),
                     currentUserId = uid,
                     isAdmin = isAdmin
+                )
+            }
+        }
+    )
+
+    val studyToolsViewModel: NovaStudyToolsViewModel = viewModel(
+        key = "${uid}_study",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                NovaStudyToolsViewModel(
+                    firestoreRepo = NovaFirestoreRepository(db),
+                    studyAiService = NovaStudyAiService(),
+                    prefsManager = PreferencesManager(app)
                 )
             }
         }
@@ -373,6 +405,14 @@ private fun AuthenticatedNovaShell(
     val activeMessagesState by communityViewModel.activeMessagesState.collectAsStateWithLifecycle()
     val activeChallengeParticipants by communityViewModel.activeChallengeParticipants.collectAsStateWithLifecycle()
     val isCreatingChallenge by communityViewModel.isCreatingChallenge.collectAsStateWithLifecycle()
+    val isNovaReplyingInChat by communityViewModel.isNovaReplyingInChat.collectAsStateWithLifecycle()
+    val aiHealthState by communityViewModel.aiHealthState.collectAsStateWithLifecycle()
+    val isImportingBook by communityViewModel.isImportingBook.collectAsStateWithLifecycle()
+
+    val examPackState by studyToolsViewModel.examPackState.collectAsStateWithLifecycle()
+    val lastExamSummary by studyToolsViewModel.lastExamSummary.collectAsStateWithLifecycle()
+    val mindMapState by studyToolsViewModel.mindMapState.collectAsStateWithLifecycle()
+    val studyPlanTasks by studyToolsViewModel.studyPlanTasks.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val voiceAssistant = remember(context) { NovaVoiceAssistant(context.applicationContext) }
@@ -419,9 +459,21 @@ private fun AuthenticatedNovaShell(
             voiceAssistant.speak(req.text, req.isArabic, req.utteranceId)
         }
     }
+    LaunchedEffect(studyToolsViewModel) {
+        studyToolsViewModel.feedbackMessage.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+    LaunchedEffect(studyToolsViewModel, voiceAssistant) {
+        studyToolsViewModel.speakRequests.collect { req ->
+            voiceAssistant.speak(req.text, req.isArabic, req.utteranceId)
+        }
+    }
 
     var showExplainSheet by remember { mutableStateOf(false) }
     var showConfusionSheet by remember { mutableStateOf(false) }
+    var showMindMapSheet by remember { mutableStateOf(false) }
+    var mindMapTopic by remember { mutableStateOf("") }
     var challengeTarget by remember { mutableStateOf<Pair<NovaWorld, String>?>(null) }
     var challengeScopeContext by remember { mutableStateOf<String?>(null) }
 
@@ -614,6 +666,38 @@ private fun AuthenticatedNovaShell(
                         label = { Text(strings.adaptiveChallengeBtn) },
                         modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_challenge_item")
                     )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_FLASHCARDS_EXAM,
+                        onClick = {
+                            closeDrawerAndRun {
+                                studyToolsViewModel.loadFlashcardsAndExam(selectedWorld, activeTopic, strings.isArabic)
+                                navController.navigate(ROUTE_FLASHCARDS_EXAM)
+                            }
+                        },
+                        icon = { Icon(Icons.Rounded.Style, contentDescription = null) },
+                        label = { Text(if (strings.isArabic) "البطاقات والامتحان المؤقت" else "Flashcards & Timed Exam") },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_flashcards_exam_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            closeDrawerAndRun {
+                                mindMapTopic = activeTopic
+                                showMindMapSheet = true
+                                studyToolsViewModel.generateMindMap(selectedWorld, activeTopic, strings.isArabic)
+                            }
+                        },
+                        icon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
+                        label = { Text(if (strings.isArabic) "الخريطة الذهنية التفاعلية" else "Visual Mind Map") },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_mindmap_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_STUDY_PLANNER,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_STUDY_PLANNER) } },
+                        icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) },
+                        label = { Text(if (strings.isArabic) "مخطط الدراسة والتذكير" else "Study Planner & Reminders") },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_study_planner_item")
+                    )
 
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     DrawerSectionHeader(strings.drawerCommunitySection)
@@ -623,6 +707,13 @@ private fun AuthenticatedNovaShell(
                         icon = { Icon(Icons.Rounded.Forum, contentDescription = null) },
                         label = { Text(strings.navCommunity) },
                         modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_community_item")
+                    )
+                    NavigationDrawerItem(
+                        selected = currentRoute == ROUTE_LEADERBOARD_BADGES,
+                        onClick = { closeDrawerAndRun { navController.navigate(ROUTE_LEADERBOARD_BADGES) } },
+                        icon = { Icon(Icons.Rounded.EmojiEvents, contentDescription = null) },
+                        label = { Text(if (strings.isArabic) "لوحة الشرف والأوسمة" else "Leaderboard & Badges") },
+                        modifier = Modifier.padding(horizontal = 12.dp).testTag("drawer_leaderboard_item")
                     )
 
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -687,8 +778,17 @@ private fun AuthenticatedNovaShell(
                         NavigationBar {
                             TopLevelTab.entries.forEach { tab ->
                                 val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
-                                    currentRoute in listOf(ROUTE_CATALOG, ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
-                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
+                                    currentRoute in listOf(
+                                        ROUTE_CATALOG,
+                                        ROUTE_VISUAL_LENS,
+                                        ROUTE_TEACH_NOVA,
+                                        ROUTE_SPACED_RADAR,
+                                        ROUTE_DEBATE_ARENA,
+                                        ROUTE_FLASHCARDS_EXAM,
+                                        ROUTE_STUDY_PLANNER
+                                    )
+                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true ||
+                                    currentRoute == ROUTE_LEADERBOARD_BADGES
                                 val selected = currentRoute == tab.route ||
                                     (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
                                     (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
@@ -719,8 +819,17 @@ private fun AuthenticatedNovaShell(
                         NavigationRail(modifier = Modifier.fillMaxHeight()) {
                             TopLevelTab.entries.forEach { tab ->
                                 val isLearnSubRoute = currentRoute?.startsWith("lesson_detail") == true ||
-                                    currentRoute in listOf(ROUTE_CATALOG, ROUTE_VISUAL_LENS, ROUTE_TEACH_NOVA, ROUTE_SPACED_RADAR, ROUTE_DEBATE_ARENA)
-                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true
+                                    currentRoute in listOf(
+                                        ROUTE_CATALOG,
+                                        ROUTE_VISUAL_LENS,
+                                        ROUTE_TEACH_NOVA,
+                                        ROUTE_SPACED_RADAR,
+                                        ROUTE_DEBATE_ARENA,
+                                        ROUTE_FLASHCARDS_EXAM,
+                                        ROUTE_STUDY_PLANNER
+                                    )
+                                val isCommunitySubRoute = currentRoute?.startsWith("live_challenge") == true ||
+                                    currentRoute == ROUTE_LEADERBOARD_BADGES
                                 val selected = currentRoute == tab.route ||
                                     (tab == TopLevelTab.LEARN && isLearnSubRoute) ||
                                     (tab == TopLevelTab.COMMUNITY && isCommunitySubRoute) ||
@@ -955,7 +1064,8 @@ private fun AuthenticatedNovaShell(
                                 onSpeakOrStop = { id, text ->
                                     if (isSpeaking && speakingId == id) voiceAssistant.stop()
                                     else voiceAssistant.speak(text, strings.isArabic, id)
-                                }
+                                },
+                                voiceAutoSend = localPrefs.voiceAutoSend
                             )
                         }
 
@@ -1038,7 +1148,83 @@ private fun AuthenticatedNovaShell(
                                 onSpeakOrStop = { id, text ->
                                     if (isSpeaking && speakingId == id) voiceAssistant.stop()
                                     else voiceAssistant.speak(text, strings.isArabic, id)
-                                }
+                                },
+                                voiceAutoSend = localPrefs.voiceAutoSend
+                            )
+                        }
+
+                        composable(ROUTE_FLASHCARDS_EXAM) {
+                            FlashcardsAndExamScreen(
+                                isArabic = strings.isArabic,
+                                selectedWorld = selectedWorld,
+                                initialTopic = activeTopic,
+                                packState = examPackState,
+                                lastExamSummary = lastExamSummary,
+                                onLoadPack = { world, topic ->
+                                    studyToolsViewModel.loadFlashcardsAndExam(world, topic, strings.isArabic)
+                                },
+                                onSubmitTimedExam = { world, title, correct, total, elapsedSec, weak ->
+                                    studyToolsViewModel.submitTimedExamResult(
+                                        world = world,
+                                        title = title,
+                                        correctCount = correct,
+                                        totalCount = total,
+                                        elapsedSeconds = elapsedSec,
+                                        weakTopics = weak,
+                                        isArabic = strings.isArabic,
+                                        autoVoice = localPrefs.novaAutoVoice
+                                    )
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ROUTE_STUDY_PLANNER) {
+                            val progressList = (progressState as? UiState.Success)?.data.orEmpty()
+                            val recordsList = (recordsState as? UiState.Success)?.data.orEmpty()
+                            StudyPlannerScreen(
+                                isArabic = strings.isArabic,
+                                selectedWorld = selectedWorld,
+                                tasks = studyPlanTasks,
+                                remindersEnabled = localPrefs.studyReminderEnabled,
+                                onGenerateSmartPlan = {
+                                    studyToolsViewModel.buildSmartWeeklyPlan(
+                                        world = selectedWorld,
+                                        progressList = progressList,
+                                        records = recordsList,
+                                        isArabic = strings.isArabic
+                                    )
+                                },
+                                onAddTask = { title, sub, mins, dayIdx ->
+                                    studyToolsViewModel.addCustomPlanTask(title, sub, mins, dayIdx)
+                                },
+                                onToggleTask = { id ->
+                                    studyToolsViewModel.togglePlanTaskCompleted(id, strings.isArabic)
+                                },
+                                onDeleteTask = { id ->
+                                    studyToolsViewModel.deletePlanTask(id)
+                                },
+                                onToggleReminders = { enabled ->
+                                    studyToolsViewModel.setStudyRemindersEnabled(context, enabled, strings.isArabic)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ROUTE_LEADERBOARD_BADGES) {
+                            val progressList = (progressState as? UiState.Success)?.data.orEmpty()
+                            val recordsList = (recordsState as? UiState.Success)?.data.orEmpty()
+                            val postsCount = (postsState as? UiState.Success)?.data?.count { it.authorId == uid } ?: 0
+                            val badges = remember(currentProfile, progressList, recordsList, postsCount) {
+                                NovaStudyToolsViewModel.computeBadges(currentProfile, progressList, recordsList, postsCount)
+                            }
+                            LeaderboardAndBadgesScreen(
+                                isArabic = strings.isArabic,
+                                currentUserId = uid,
+                                selectedWorld = selectedWorld,
+                                peersState = peersState,
+                                badges = badges,
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -1088,6 +1274,17 @@ private fun AuthenticatedNovaShell(
                                 onOpenLab = { labType ->
                                     viewModel.selectLab(labType)
                                     navigateToTopLevel(ROUTE_LAB)
+                                },
+                                onOpenFlashcardsAndExam = { topic ->
+                                    viewModel.setActiveContext(lesson.world, topic, lesson.recommendedLab)
+                                    studyToolsViewModel.loadFlashcardsAndExam(lesson.world, topic, strings.isArabic)
+                                    navController.navigate(ROUTE_FLASHCARDS_EXAM)
+                                },
+                                onOpenMindMap = { topic ->
+                                    viewModel.setActiveContext(lesson.world, topic, lesson.recommendedLab)
+                                    mindMapTopic = topic
+                                    showMindMapSheet = true
+                                    studyToolsViewModel.generateMindMap(lesson.world, topic, strings.isArabic)
                                 }
                             )
                         }
@@ -1135,6 +1332,13 @@ private fun AuthenticatedNovaShell(
                                 },
                                 onDeleteNote = { noteId ->
                                     viewModel.deleteNovaNote(noteId)
+                                },
+                                voiceAutoSend = localPrefs.voiceAutoSend,
+                                onToggleVoiceAutoSend = { viewModel.toggleVoiceAutoSend(it) },
+                                onOpenMindMap = {
+                                    mindMapTopic = activeTopic
+                                    showMindMapSheet = true
+                                    studyToolsViewModel.generateMindMap(selectedWorld, activeTopic, strings.isArabic, lockedScopeBanner)
                                 }
                             )
                         }
@@ -1286,12 +1490,48 @@ private fun AuthenticatedNovaShell(
                                 currentUserId = uid,
                                 messagesState = activeMessagesState,
                                 activeCallForRoom = activeCallForRoom,
+                                isNovaReplying = isNovaReplyingInChat,
                                 onBack = { navController.popBackStack() },
-                                onSendText = { txt ->
-                                    communityViewModel.sendTextMessage(isGroup, targetId, myName, myAvatar, txt, strings.isArabic)
+                                onSendText = { txt, replyTo ->
+                                    communityViewModel.sendTextMessage(
+                                        isGroup = isGroup,
+                                        targetId = targetId,
+                                        roomTitle = roomTitle,
+                                        world = selectedWorld,
+                                        senderName = myName,
+                                        senderAvatar = myAvatar,
+                                        text = txt,
+                                        replyTo = replyTo,
+                                        isArabic = strings.isArabic
+                                    )
                                 },
                                 onSendVoiceNote = { dur, b64 ->
                                     communityViewModel.sendVoiceNoteMessage(isGroup, targetId, myName, myAvatar, dur, b64, strings.isArabic)
+                                },
+                                onSendImage = { uri, caption, replyTo ->
+                                    communityViewModel.sendImageMessage(
+                                        context = context,
+                                        uri = uri,
+                                        isGroup = isGroup,
+                                        targetId = targetId,
+                                        senderName = myName,
+                                        senderAvatar = myAvatar,
+                                        caption = caption,
+                                        replyTo = replyTo,
+                                        isArabic = strings.isArabic
+                                    )
+                                },
+                                onAskNovaInChat = { q ->
+                                    communityViewModel.askNovaInChat(
+                                        isGroup = isGroup,
+                                        targetId = targetId,
+                                        roomTitle = roomTitle,
+                                        world = selectedWorld,
+                                        senderName = myName,
+                                        senderAvatar = myAvatar,
+                                        question = q,
+                                        isArabic = strings.isArabic
+                                    )
                                 },
                                 onStartAudioCall = {
                                     communityViewModel.startCall(
@@ -1444,6 +1684,21 @@ private fun AuthenticatedNovaShell(
                                 postsState = postsState,
                                 curriculaState = curriculaState,
                                 announcement = announcementState,
+                                aiHealthState = aiHealthState,
+                                isImportingBook = isImportingBook,
+                                onRunAiHealthCheck = {
+                                    communityViewModel.adminRunAiHealthCheck(context, strings.isArabic)
+                                },
+                                onImportBookUri = { uri, world, hint, onExtracted ->
+                                    communityViewModel.adminImportCurriculumDocument(
+                                        context = context,
+                                        uri = uri,
+                                        world = world,
+                                        subjectHint = hint,
+                                        isArabic = strings.isArabic,
+                                        onExtracted = onExtracted
+                                    )
+                                },
                                 onAwardXp = { targetUid, bonus ->
                                     communityViewModel.adminAwardXp(targetUid, bonus, strings.isArabic)
                                 },
@@ -1476,6 +1731,27 @@ private fun AuthenticatedNovaShell(
             }
         }
     }
+    }
+
+    if (showMindMapSheet) {
+        MindMapSheet(
+            isArabic = strings.isArabic,
+            topic = mindMapTopic.ifBlank { activeTopic },
+            state = mindMapState,
+            isSpeaking = isSpeaking,
+            speakingId = speakingId,
+            onSpeakOrStop = { id, text ->
+                if (isSpeaking && speakingId == id) voiceAssistant.stop()
+                else voiceAssistant.speak(text, strings.isArabic, id)
+            },
+            onRetry = {
+                studyToolsViewModel.generateMindMap(selectedWorld, mindMapTopic.ifBlank { activeTopic }, strings.isArabic)
+            },
+            onDismiss = {
+                showMindMapSheet = false
+                studyToolsViewModel.resetMindMap()
+            }
+        )
     }
 
     if (showExplainSheet) {

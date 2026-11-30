@@ -86,10 +86,13 @@ class NovaUniversalLabAiService {
         }
         val json = JSONObject(response.text ?: throw IllegalStateException("Empty code sandbox response"))
         val traceArr = json.optJSONArray("stepByStepTrace")
+        val traces = if (traceArr == null) emptyList() else (0 until traceArr.length()).mapNotNull {
+            traceArr.optString(it, "").trim().takeIf { s -> s.isNotEmpty() }
+        }
         return CodeSandboxResult(
             language = language.label,
             simulatedOutput = json.optString("simulatedOutput", ""),
-            stepByStepTrace = (0 until (traceArr?.length() ?: 0)).map { traceArr!!.getString(it) },
+            stepByStepTrace = traces,
             timeComplexity = json.optString("timeComplexity", "O(n)"),
             spaceComplexity = json.optString("spaceComplexity", "O(1)"),
             bugsOrImprovements = json.optString("bugsOrImprovements", ""),
@@ -122,12 +125,15 @@ class NovaUniversalLabAiService {
         }
         val json = JSONObject(response.text ?: throw IllegalStateException("Empty science simulator response"))
         val stepsArr = json.optJSONArray("mechanismSteps")
+        val steps = if (stepsArr == null) emptyList() else (0 until stepsArr.length()).mapNotNull {
+            stepsArr.optString(it, "").trim().takeIf { s -> s.isNotEmpty() }
+        }
         return UniversalScienceResult(
             discipline = json.optString("discipline", disciplineHint),
             experimentTitle = json.optString("experimentTitle", experimentIdea),
             governingEquations = json.optString("governingEquations", ""),
             calculatedOutcome = json.optString("calculatedOutcome", ""),
-            mechanismSteps = (0 until (stepsArr?.length() ?: 0)).map { stepsArr!!.getString(it) },
+            mechanismSteps = steps,
             realWorldInsight = json.optString("realWorldInsight", ""),
             nextExperimentTip = json.optString("nextExperimentTip", ""),
             precisionScore = json.optInt("precisionScore", 90).coerceIn(0, 100)

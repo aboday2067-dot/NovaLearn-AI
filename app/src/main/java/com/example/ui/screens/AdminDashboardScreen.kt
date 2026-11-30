@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +36,13 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +75,7 @@ import com.example.core.localizedTitle
 import com.example.core.readAppCheckDebugSecret
 import com.example.core.triggerAppCheckDebugTokenLookup
 import com.example.model.AdminConstants
+import com.example.model.AiHealthReport
 import com.example.model.AppAnnouncement
 import com.example.model.CommunityPost
 import com.example.model.CurriculumModule
@@ -79,6 +86,7 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.UserAvatarView
 import com.example.ui.theme.AmberGold
+import com.example.ui.theme.ForestGreen
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -92,6 +100,15 @@ fun AdminDashboardScreen(
     postsState: UiState<List<CommunityPost>>,
     curriculaState: UiState<List<CurriculumModule>>,
     announcement: AppAnnouncement?,
+    aiHealthState: UiState<AiHealthReport> = UiState.Idle,
+    isImportingBook: Boolean = false,
+    onRunAiHealthCheck: () -> Unit = {},
+    onImportBookUri: (
+        uri: Uri,
+        world: NovaWorld,
+        subjectHint: String,
+        onExtracted: (suggestedUnit: String, syllabusText: String) -> Unit
+    ) -> Unit = { _, _, _, _ -> },
     onAwardXp: (userId: String, bonus: Long) -> Unit,
     onSaveAnnouncement: (messageAr: String, messageEn: String, active: Boolean) -> Unit,
     onDeletePost: (String) -> Unit,
@@ -168,6 +185,22 @@ fun AdminDashboardScreen(
     var curSyllabus by remember { mutableStateOf("") }
     var curriculumListFilterWorld by remember { mutableStateOf<NovaWorld?>(null) }
 
+    val bookDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val hint = listOf(curSubject, curBook).filter { it.isNotBlank() }.joinToString(" - ")
+            onImportBookUri(uri, curWorld, hint) { suggestedUnit, extractedSyllabus ->
+                if (curUnit.isBlank() && suggestedUnit.isNotBlank()) {
+                    curUnit = suggestedUnit
+                }
+                if (extractedSyllabus.isNotBlank()) {
+                    curSyllabus = extractedSyllabus
+                }
+            }
+        }
+    }
+
     val users = (adminUsersState as? UiState.Success)?.data.orEmpty()
     val groups = (groupsState as? UiState.Success)?.data.orEmpty()
     val challenges = (challengesState as? UiState.Success)?.data.orEmpty()
@@ -215,7 +248,7 @@ fun AdminDashboardScreen(
             }
         }
 
-        // App Check Debug Token Card (fixes ".Firebase App Check token is invalid" on physical phone APK)
+        // Production AI & App Check Health Monitor
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -223,7 +256,7 @@ fun AdminDashboardScreen(
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -231,9 +264,9 @@ fun AdminDashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                             Text(
-                                text = if (isArabic) "رمز Firebase App Check (نسخة الهاتف)" else "Firebase App Check Debug Token",
+                                text = if (isArabic) "مراقب صحة الذكاء الاصطناعي و App Check" else "Production AI & App Check Monitor",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -253,9 +286,9 @@ fun AdminDashboardScreen(
 
                     Text(
                         text = if (isArabic) {
-                            "لحل خطأ App Check عند التثبيت من GitHub: انسخ الرمز أدناه وأضفه في Firebase Console ← App Check ← Apps ← Manage debug tokens."
+                            "نسخة الإنتاج (Release APK) تستخدم reCAPTCHA تلقائياً بدون أخطاء لجميع المستخدمين. نسخة المطور (Debug APK) تحتاج إضافة هذا الرمز لمرة واحدة في Firebase Console ← App Check."
                         } else {
-                            "To authorize Gemini AI on your phone's Debug APK: copy the UUID below and add it in Firebase Console -> App Check -> Apps -> Manage debug tokens."
+                            "Release builds automatically use reCAPTCHA App Check for all end users. Debug APKs require adding the UUID below once in Firebase Console -> App Check -> Manage debug tokens."
                         },
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -280,25 +313,88 @@ fun AdminDashboardScreen(
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            debugTokenUuid?.let {
-                                clipboard.setText(AnnotatedString(it))
-                                copiedFeedback = true
-                            }
-                        },
-                        enabled = !debugTokenUuid.isNullOrBlank(),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("admin_copy_appcheck_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (copiedFeedback) {
-                                if (isArabic) "تم نسخ الرمز!" else "Token Copied!"
-                            } else {
-                                if (isArabic) "نسخ رمز App Check" else "Copy App Check UUID"
+                        OutlinedButton(
+                            onClick = {
+                                debugTokenUuid?.let {
+                                    clipboard.setText(AnnotatedString(it))
+                                    copiedFeedback = true
+                                }
+                            },
+                            enabled = !debugTokenUuid.isNullOrBlank(),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_copy_appcheck_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (copiedFeedback) {
+                                    if (isArabic) "تم النسخ!" else "Copied!"
+                                } else {
+                                    if (isArabic) "نسخ الرمز" else "Copy UUID"
+                                },
+                                maxLines = 1
+                            )
+                        }
+
+                        Button(
+                            onClick = onRunAiHealthCheck,
+                            enabled = aiHealthState !is UiState.Loading,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_run_ai_health_button")
+                        ) {
+                            if (aiHealthState is UiState.Loading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(6.dp))
                             }
-                        )
+                            Text(
+                                text = if (isArabic) "فحص AI المباشر" else "Test Live AI",
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    when (aiHealthState) {
+                        is UiState.Success -> {
+                            val rpt = aiHealthState.data
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (rpt.aiPingOk) ForestGreen.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.errorContainer
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = buildString {
+                                            append(if (rpt.aiPingOk) "✅ Gemini AI: OK (${rpt.latencyMs}ms)" else "❌ Gemini AI: Failed")
+                                            append(" • ")
+                                            append(if (rpt.isDebugBuild) "Debug" else "Release")
+                                            append(" • ")
+                                            append(if (rpt.hasRecaptchaKey) "reCAPTCHA Ready" else "No reCAPTCHA")
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (rpt.aiPingOk) ForestGreen else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = rpt.detailMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (rpt.aiPingOk) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                        is UiState.Error -> {
+                            Text(aiHealthState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        else -> Unit
                     }
                 }
             }
@@ -544,6 +640,28 @@ fun AdminDashboardScreen(
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     modifier = Modifier.width(88.dp).testTag("admin_cur_order_input")
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    bookDocumentLauncher.launch(arrayOf("application/pdf", "text/plain"))
+                                },
+                                enabled = !isImportingBook,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_import_book_button")
+                            ) {
+                                if (isImportingBook) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (isImportingBook) {
+                                        if (isArabic) "جارٍ استخراج المنهج بالذكاء الاصطناعي..." else "Extracting textbook via AI..."
+                                    } else {
+                                        if (isArabic) "استيراد كتاب PDF أو ملف نصي (استخراج تلقائي)" else "Import PDF / Text Book (Auto-Extract)"
+                                    }
                                 )
                             }
 

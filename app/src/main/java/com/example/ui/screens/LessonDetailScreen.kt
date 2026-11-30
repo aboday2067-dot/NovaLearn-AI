@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +73,8 @@ fun LessonDetailScreen(
     onAskNova: (String) -> Unit,
     onExplainItBack: (String) -> Unit,
     onOpenLab: (LabType) -> Unit,
+    onOpenFlashcardsAndExam: (String) -> Unit = {},
+    onOpenMindMap: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -248,6 +252,35 @@ fun LessonDetailScreen(
                 Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(strings.explainItBack, maxLines = 1)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FilledTonalButton(
+                onClick = { onOpenFlashcardsAndExam(title) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("lesson_flashcards_exam_button")
+            ) {
+                Icon(Icons.Rounded.Style, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (strings.isArabic) "بطاقات واختبار مؤقت" else "Flashcards & Exam", maxLines = 1)
+            }
+
+            OutlinedButton(
+                onClick = { onOpenMindMap(title) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("lesson_mindmap_button")
+            ) {
+                Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (strings.isArabic) "خريطة ذهنية" else "Mind Map", maxLines = 1)
             }
         }
 

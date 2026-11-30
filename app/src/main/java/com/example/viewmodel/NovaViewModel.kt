@@ -369,6 +369,12 @@ class NovaViewModel(
         }
     }
 
+    fun toggleVoiceAutoSend(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setVoiceAutoSend(enabled)
+        }
+    }
+
     fun selectWorld(world: NovaWorld) {
         val worldChanged = _selectedWorld.value != world
         _selectedWorld.value = world

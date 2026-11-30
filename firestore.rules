@@ -132,10 +132,15 @@ service cloud.firestore {
       return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
              (!('senderAvatar' in data) || data.senderAvatar == null || (data.senderAvatar is string && data.senderAvatar.size() <= 140000)) &&
-             data.messageType in ['TEXT', 'VOICE_NOTE', 'CHALLENGE_INVITE', 'CALL_EVENT'] &&
+             data.messageType in ['TEXT', 'VOICE_NOTE', 'IMAGE', 'CHALLENGE_INVITE', 'CALL_EVENT'] &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
              data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 600 &&
              (!('audioBase64' in data) || data.audioBase64 == null || (data.audioBase64 is string && data.audioBase64.size() <= 350000)) &&
+             (!('imageBase64' in data) || data.imageBase64 == null || (data.imageBase64 is string && data.imageBase64.size() <= 140000)) &&
+             (!('replyToMessageId' in data) || data.replyToMessageId == null || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
+             (!('replyToSenderName' in data) || data.replyToSenderName == null || (data.replyToSenderName is string && data.replyToSenderName.size() <= 80)) &&
+             (!('replyToPreview' in data) || data.replyToPreview == null || (data.replyToPreview is string && data.replyToPreview.size() <= 160)) &&
+             (!('aiMentorReply' in data) || data.aiMentorReply is bool) &&
              (!('challengeId' in data) || data.challengeId == null || (data.challengeId is string && data.challengeId.size() <= 128));
     }
 
@@ -434,7 +439,11 @@ service cloud.firestore {
                          request.auth.uid in get(/databases/$(database)/documents/study_groups/$(groupId)).data.memberIds &&
                          incoming().senderId == request.auth.uid &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'messageType', 'text', 'durationSec', 'createdAt']) &&
-                         incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatar', 'messageType', 'text', 'durationSec', 'audioBase64', 'challengeId', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'senderId', 'senderName', 'senderAvatar', 'messageType', 'text',
+                           'durationSec', 'audioBase64', 'imageBase64', 'replyToMessageId',
+                           'replyToSenderName', 'replyToPreview', 'aiMentorReply', 'challengeId', 'createdAt'
+                         ]) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          isValidChatMessage(incoming());
 
@@ -478,7 +487,11 @@ service cloud.firestore {
                          request.auth.uid in get(/databases/$(database)/documents/direct_chats/$(chatId)).data.participantIds &&
                          incoming().senderId == request.auth.uid &&
                          incoming().keys().hasAll(['senderId', 'senderName', 'messageType', 'text', 'durationSec', 'createdAt']) &&
-                         incoming().keys().hasOnly(['senderId', 'senderName', 'senderAvatar', 'messageType', 'text', 'durationSec', 'audioBase64', 'challengeId', 'createdAt']) &&
+                         incoming().keys().hasOnly([
+                           'senderId', 'senderName', 'senderAvatar', 'messageType', 'text',
+                           'durationSec', 'audioBase64', 'imageBase64', 'replyToMessageId',
+                           'replyToSenderName', 'replyToPreview', 'aiMentorReply', 'challengeId', 'createdAt'
+                         ]) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          isValidChatMessage(incoming());
 

@@ -181,16 +181,21 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Message inside a study group or 1:1 direct chat (text, voice note, challenge invite, or call event).",
+      "description": "Message inside a study group or 1:1 direct chat (text, voice note, image, challenge invite, or call event).",
       "type": "object",
       "properties": {
         "senderId": { "type": "string" },
         "senderName": { "type": "string" },
         "senderAvatar": { "type": "string" },
-        "messageType": { "type": "string", "enum": ["TEXT", "VOICE_NOTE", "CHALLENGE_INVITE", "CALL_EVENT"] },
+        "messageType": { "type": "string", "enum": ["TEXT", "VOICE_NOTE", "IMAGE", "CHALLENGE_INVITE", "CALL_EVENT"] },
         "text": { "type": "string" },
         "durationSec": { "type": "integer" },
         "audioBase64": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "replyToMessageId": { "type": "string" },
+        "replyToSenderName": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "aiMentorReply": { "type": "boolean" },
         "challengeId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

@@ -130,11 +130,14 @@ class NovaAdvancedAiService {
         }
         val json = JSONObject(response.text ?: throw IllegalStateException("Empty vision response"))
         val hintsArr = json.optJSONArray("stepByStepHints")
+        val hints = if (hintsArr == null) emptyList() else (0 until hintsArr.length()).mapNotNull {
+            hintsArr.optString(it, "").trim().takeIf { s -> s.isNotEmpty() }
+        }
         return VisualLensAnalysis(
             detectedTopic = json.optString("detectedTopic", world.titleEn),
             whatYouDidRight = json.optString("whatYouDidRight", ""),
             mistakeOrGap = json.optString("mistakeOrGap", ""),
-            stepByStepHints = (0 until (hintsArr?.length() ?: 0)).map { hintsArr!!.getString(it) },
+            stepByStepHints = hints,
             guidingQuestion = json.optString("guidingQuestion", ""),
             masteryReadinessScore = json.optInt("masteryReadinessScore", 75).coerceIn(0, 100)
         )
@@ -174,13 +177,16 @@ class NovaAdvancedAiService {
         }
         val json = JSONObject(response.text ?: throw IllegalStateException("Empty Teach-Nova response"))
         val conceptsArr = json.optJSONArray("conceptsCovered")
+        val concepts = if (conceptsArr == null) emptyList() else (0 until conceptsArr.length()).mapNotNull {
+            conceptsArr.optString(it, "").trim().takeIf { s -> s.isNotEmpty() }
+        }
         val score = json.optInt("clarityScore", 65).coerceIn(0, 100)
         return TeachNovaTurnResult(
             studentReaction = json.optString("studentReaction", ""),
             studentQuestion = json.optString("studentQuestion", ""),
             subtleMisconceptionToSpot = json.optString("subtleMisconceptionToSpot", ""),
             clarityScore = score,
-            conceptsCovered = (0 until (conceptsArr?.length() ?: 0)).map { conceptsArr!!.getString(it) },
+            conceptsCovered = concepts,
             mastered = json.optBoolean("mastered", score >= 82)
         )
     }
@@ -228,23 +234,8 @@ class NovaAdvancedAiService {
     }
 
     companion object {
-        fun mapFriendlyError(e: Throwable, isArabic: Boolean): String {
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            Log.e(TAG, "Advanced AI error", e)
-            val msg = e.localizedMessage.orEmpty()
-            return when {
-                e is TimeoutCancellationException ->
-                    if (isArabic) "انتهت مهلة التحليل (60 ثانية). حاول مرة أخرى."
-                    else "Analysis timed out after 60s. Please try again."
-                msg.contains("App Check", ignoreCase = true) ->
-                    if (isArabic) {
-                        "رمز Firebase App Check غير مسجل لهذا الهاتف (نسخة Debug). افتح الملف الشخصي ← لوحة الإدارة لنسخ رمز التطوير وإضافته في Firebase Console."
-                    } else {
-                        "Firebase App Check token isn't registered for this debug build. Open Profile -> Admin Dashboard to copy this device's Debug Token and register it in Firebase Console."
-                    }
-                else -> msg.ifBlank { if (isArabic) "حدث خطأ أثناء الاتصال بنوفا." else "Unable to reach Nova right now." }
-            }
-        }
+        fun mapFriendlyError(e: Throwable, isArabic: Boolean): String =
+            NovaAiService.mapFriendlyError(e, isArabic)
     }
 }
 
