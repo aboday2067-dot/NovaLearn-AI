@@ -111,7 +111,7 @@ fun AuthScreen(
         authViewModel.resetForSignedOut()
     }
 
-    val anyLoading = uiState.isLoadingOtp || uiState.isLoadingGoogle || uiState.isLoadingLogin
+    val anyLoading = uiState.isLoadingOtp || uiState.isLoadingLogin
 
     Box(
         modifier = Modifier
@@ -872,53 +872,6 @@ fun AuthScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HorizontalDivider(modifier = Modifier.weight(1f))
-                Text(
-                    text = strings.orDivider,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                HorizontalDivider(modifier = Modifier.weight(1f))
-            }
-
-            OutlinedButton(
-                onClick = {
-                    authViewModel.notifyGoogleSignInPendingBackendUnification(strings.isArabic)
-                },
-                enabled = !anyLoading,
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .testTag("google_sign_in_button")
-            ) {
-                Text(
-                    text = strings.signInWithGoogle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                text = if (strings.isArabic) {
-                    "تسجيل Google بانتظار توحيد التحقق المركزي في خادم FastAPI"
-                } else {
-                    "Google Sign-In awaits FastAPI token verification unification"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(Modifier.height(12.dp))
         }
     }
 }

@@ -1045,7 +1045,7 @@ fun NovaWelcomeDialog(
     onToggleAutoVoice: (Boolean) -> Unit,
     onSpeakOrStop: () -> Unit,
     onTalkWithNova: () -> Unit,
-    onStartNextLesson: () -> Unit,
+    onStartNextLesson: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     BackHandler { onDismiss() }
@@ -1197,17 +1197,19 @@ fun NovaWelcomeDialog(
                     Text(strings.novaStartWithMentor, fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(
-                    onClick = onStartNextLesson,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("welcome_start_lesson_button")
-                ) {
-                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.novaExploreLessons)
+                onStartNextLesson?.let { startNextLesson ->
+                    OutlinedButton(
+                        onClick = startNextLesson,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("welcome_start_lesson_button")
+                    ) {
+                        Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.novaExploreLessons)
+                    }
                 }
             }
         }

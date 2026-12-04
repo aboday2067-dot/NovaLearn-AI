@@ -379,13 +379,15 @@ class NovaViewModel(
         }
     }
 
-    fun selectWorld(world: NovaWorld) {
+    fun selectWorld(world: NovaWorld, isArabic: Boolean) {
         val worldChanged = _selectedWorld.value != world
         _selectedWorld.value = world
         val firstLesson = NovaCatalog.lessons.firstOrNull { it.world == world }
         if (firstLesson != null) {
-            _activeTopic.value = firstLesson.titleEn
+            _activeTopic.value = if (isArabic) firstLesson.titleAr else firstLesson.titleEn
             _selectedLab.value = firstLesson.recommendedLab
+        } else {
+            _activeTopic.value = if (isArabic) world.titleAr else world.titleEn
         }
         if (worldChanged) {
             hasLocalAcademicOverride = true

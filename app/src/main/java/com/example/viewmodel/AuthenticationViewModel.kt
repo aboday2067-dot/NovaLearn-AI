@@ -44,7 +44,6 @@ data class AuthUiState(
     val passwordValidation: PasswordValidationResult = AuthInputValidator.validatePassword(""),
     val newPasswordValidation: PasswordValidationResult = AuthInputValidator.validatePassword(""),
     val isLoadingOtp: Boolean = false,
-    val isLoadingGoogle: Boolean = false,
     val isLoadingLogin: Boolean = false,
     val resendSecondsRemaining: Int = 0,
     val errorMessage: String? = null,
@@ -177,24 +176,6 @@ class AuthenticationViewModel internal constructor(
         }
     }
 
-    /**
-     * Google Sign-In stays disabled for production navigation until FastAPI adds
-     * an identity unification endpoint (/api/v1/auth/google) to issue a backend session.
-     */
-    fun notifyGoogleSignInPendingBackendUnification(isArabic: Boolean) {
-        _uiState.update {
-            it.copy(
-                isLoadingGoogle = false,
-                infoMessage = if (isArabic) {
-                    "تم إيقاف الدخول المباشر عبر Google مؤقتاً حتى استكمال ربط التحقق من توكن Google داخل خادم FastAPI لضمان توحيد الحسابات والصلاحيات. يرجى التسجيل أو الدخول بالبريد الإلكتروني وكلمة المرور أعلاه."
-                } else {
-                    "Google Sign-In is temporarily paused pending FastAPI token verification unification so all accounts share one backend identity. Please sign in or register with email & password above."
-                },
-                errorMessage = null
-            )
-        }
-    }
-
     fun setErrorMessage(message: String?) {
         _uiState.update { it.copy(errorMessage = message) }
     }
@@ -215,7 +196,7 @@ class AuthenticationViewModel internal constructor(
      */
     fun sendRegistrationOtp(isArabic: Boolean) {
         val state = _uiState.value
-        if (state.isLoadingOtp || state.isLoadingGoogle || state.isLoadingLogin) return
+        if (state.isLoadingOtp || state.isLoadingLogin) return
 
         val cleanName = state.fullName.trim()
         val cleanEmail = AuthInputValidator.normalizeEmail(state.email)
@@ -308,7 +289,7 @@ class AuthenticationViewModel internal constructor(
         onAuthSuccess: () -> Unit
     ) {
         val state = _uiState.value
-        if (state.isLoadingOtp || state.isLoadingGoogle || state.isLoadingLogin) return
+        if (state.isLoadingOtp || state.isLoadingLogin) return
         val cleanOtp = state.otpCode.trim()
         if (!AuthInputValidator.isValidOtpCode(cleanOtp)) {
             _uiState.update { it.copy(errorMessage = invalidOtpError) }
@@ -359,7 +340,7 @@ class AuthenticationViewModel internal constructor(
         onAuthSuccess: () -> Unit
     ) {
         val state = _uiState.value
-        if (state.isLoadingLogin || state.isLoadingOtp || state.isLoadingGoogle) return
+        if (state.isLoadingLogin || state.isLoadingOtp) return
 
         val cleanEmail = AuthInputValidator.normalizeEmail(state.email)
         if (!AuthInputValidator.isValidEmail(cleanEmail)) {
@@ -416,7 +397,7 @@ class AuthenticationViewModel internal constructor(
      */
     fun sendRecoveryOtp(isArabic: Boolean) {
         val state = _uiState.value
-        if (state.isLoadingOtp || state.isLoadingGoogle || state.isLoadingLogin) return
+        if (state.isLoadingOtp || state.isLoadingLogin) return
         val cleanEmail = AuthInputValidator.normalizeEmail(state.email)
         if (!AuthInputValidator.isValidEmail(cleanEmail)) {
             _uiState.update {
@@ -474,7 +455,7 @@ class AuthenticationViewModel internal constructor(
         onAuthSuccess: () -> Unit
     ) {
         val state = _uiState.value
-        if (state.isLoadingOtp || state.isLoadingGoogle || state.isLoadingLogin) return
+        if (state.isLoadingOtp || state.isLoadingLogin) return
         val cleanOtp = state.otpCode.trim()
         if (!AuthInputValidator.isValidOtpCode(cleanOtp)) {
             _uiState.update { it.copy(errorMessage = invalidOtpError) }
@@ -556,7 +537,7 @@ class AuthenticationViewModel internal constructor(
 
     fun resendOtp(isArabic: Boolean) {
         val state = _uiState.value
-        if (state.isLoadingOtp || state.isLoadingGoogle || state.isLoadingLogin || state.resendSecondsRemaining > 0) return
+        if (state.isLoadingOtp || state.isLoadingLogin || state.resendSecondsRemaining > 0) return
         val cleanEmail = AuthInputValidator.normalizeEmail(state.email)
         if (!AuthInputValidator.isValidEmail(cleanEmail)) return
 

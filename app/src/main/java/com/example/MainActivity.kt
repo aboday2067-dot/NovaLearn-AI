@@ -90,7 +90,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -118,7 +117,7 @@ import com.example.data.NovaAuthRepository
 import com.example.data.NovaCommunityRepository
 import com.example.data.NovaFirestoreRepository
 import com.example.data.NovaStudyAiService
-import com.example.data.signOutUser
+import com.example.data.signOutFirebaseUser
 import com.example.model.LessonCatalogItem
 import com.example.model.NovaCatalog
 import com.example.model.NovaRole
@@ -217,7 +216,6 @@ fun NovaLearnRootApp() {
 
     val authRepository = remember(context) { NovaAuthRepository.getInstance(context.applicationContext) }
     val sessionState by authRepository.sessionStateFlow.collectAsStateWithLifecycle()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     LaunchedEffect(Unit) {
         prefsManager.clearLegacyCredentialCaches()
@@ -268,7 +266,7 @@ fun NovaLearnRootApp() {
                                 onSignOut = {
                                     scope.launch {
                                         authRepository.logout()
-                                        signOutUser(credentialManager, scope)
+                                        signOutFirebaseUser(scope)
                                     }
                                 }
                             )
@@ -981,7 +979,7 @@ private fun AuthenticatedNovaShell(
                                     strings = strings,
                                     progressState = progressState,
                                     selectedWorld = selectedWorld,
-                                    onSelectWorld = { viewModel.selectWorld(it) },
+                                    onSelectWorld = { viewModel.selectWorld(it, strings.isArabic) },
                                     onOpenLesson = { lesson: LessonCatalogItem ->
                                         viewModel.setActiveContext(
                                             world = lesson.world,
@@ -1022,7 +1020,7 @@ private fun AuthenticatedNovaShell(
                                     )
                                 },
                                 onBack = { navController.popBackStack() },
-                                onSelectWorld = { viewModel.selectWorld(it) },
+                                onSelectWorld = { viewModel.selectWorld(it, strings.isArabic) },
                                 onSetBitmap = { advancedViewModel.setLensBitmap(it) },
                                 onPickImageUri = { uri ->
                                     advancedViewModel.loadLensImageFromUri(context, uri, strings.isArabic)
@@ -1154,7 +1152,7 @@ private fun AuthenticatedNovaShell(
                                     )
                                 },
                                 onBack = { navController.popBackStack() },
-                                onSelectWorld = { viewModel.selectWorld(it) },
+                                onSelectWorld = { viewModel.selectWorld(it, strings.isArabic) },
                                 onResetDebate = { advancedViewModel.resetDebateSession() },
                                 onSubmitArgument = { thesis, arg ->
                                     advancedViewModel.submitDebateArgument(
@@ -1259,11 +1257,21 @@ private fun AuthenticatedNovaShell(
                         composable(ROUTE_LESSON_DETAIL) { backStackEntry ->
                             val lessonId = backStackEntry.arguments?.getString("lessonId")
                             val lesson = NovaCatalog.lessons.firstOrNull { it.id == lessonId }
-                                ?: NovaCatalog.lessons.first()
-                            val progressList = (progressState as? UiState.Success)?.data.orEmpty()
-                            val progress = progressList.firstOrNull { it.lessonId == lesson.id }
 
-                            LessonDetailScreen(
+                            if (lesson == null) {
+                                LaunchedEffect(lessonId) {
+                                    navController.navigate(ROUTE_CATALOG) {
+                                        popUpTo(ROUTE_LEARN) {
+                                            inclusive = false
+                                        }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else {
+                                val progressList = (progressState as? UiState.Success)?.data.orEmpty()
+                                val progress = progressList.firstOrNull { it.lessonId == lesson.id }
+
+                                LessonDetailScreen(
                                 strings = strings,
                                 lesson = lesson,
                                 progress = progress,
@@ -1314,7 +1322,8 @@ private fun AuthenticatedNovaShell(
                                     showMindMapSheet = true
                                     studyToolsViewModel.generateMindMap(lesson.world, topic, strings.isArabic)
                                 }
-                            )
+                                )
+                            }
                         }
 
                         composable(ROUTE_NOVA) {
@@ -1723,7 +1732,7 @@ private fun AuthenticatedNovaShell(
                                 },
                                 onRevokeAllSessions = {
                                     securityViewModel.revokeAllSessions(strings.isArabic) {
-                                        signOutUser(CredentialManager.create(context), profileScope)
+                                        signOutFirebaseUser(profileScope)
                                     }
                                 },
                                 onSignOut = onSignOut
@@ -1867,7 +1876,6 @@ private fun AuthenticatedNovaShell(
         val nextLesson = NovaCatalog.lessons.firstOrNull {
             it.world == selectedWorld && progressMap[it.id]?.completed != true
         } ?: NovaCatalog.lessons.firstOrNull { progressMap[it.id]?.completed != true }
-            ?: NovaCatalog.lessons.first()
 
         NovaWelcomeDialog(
             strings = strings,
@@ -1893,14 +1901,16 @@ private fun AuthenticatedNovaShell(
                 viewModel.selectRole(NovaRole.PARTNER)
                 navigateToTopLevel(ROUTE_NOVA)
             },
-            onStartNextLesson = {
-                viewModel.dismissWelcomeDialog()
-                viewModel.setActiveContext(
-                    world = nextLesson.world,
-                    topic = if (strings.isArabic) nextLesson.titleAr else nextLesson.titleEn,
-                    labType = nextLesson.recommendedLab
-                )
-                navController.navigate("lesson_detail/${nextLesson.id}")
+            onStartNextLesson = nextLesson?.let { lesson ->
+                {
+                    viewModel.dismissWelcomeDialog()
+                    viewModel.setActiveContext(
+                        world = lesson.world,
+                        topic = if (strings.isArabic) lesson.titleAr else lesson.titleEn,
+                        labType = lesson.recommendedLab
+                    )
+                    navController.navigate("lesson_detail/${lesson.id}")
+                }
             },
             onDismiss = {
                 voiceAssistant.stop()

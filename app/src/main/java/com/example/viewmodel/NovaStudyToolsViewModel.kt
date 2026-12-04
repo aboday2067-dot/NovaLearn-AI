@@ -178,6 +178,13 @@ class NovaStudyToolsViewModel(
             )
         }
         val combined = weakTasks + lessonTasks
+        if (combined.isEmpty()) {
+            _feedbackMessage.tryEmit(
+                if (isArabic) "لا توجد دروس أو مهام تدريب متاحة لإنشاء خطة حالياً. يمكنك إضافة مهمة يدوياً."
+                else "No lessons or practice tasks are available for a plan right now. You can add a task manually."
+            )
+            return
+        }
         persistStudyPlan(combined)
         _feedbackMessage.tryEmit(
             if (isArabic) "تم توليد خطة ذكية لـ 7 أيام حسب تقدمك!"

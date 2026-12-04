@@ -245,8 +245,9 @@ object SpacedMasteryEngine {
         practiceRecords: List<PracticeRecord>
     ): List<WorldMasteryPoint> {
         val progressMap = progressList.associateBy { it.lessonId }
-        return NovaWorld.entries.map { world ->
+        return NovaWorld.entries.mapNotNull { world ->
             val worldLessons = NovaCatalog.lessons.filter { it.world == world }
+            if (worldLessons.isEmpty()) return@mapNotNull null
             val worldRecords = practiceRecords.filter { it.world == world.name }
             val lessonAvg = if (worldLessons.isEmpty()) 0 else {
                 worldLessons.sumOf { lesson ->
